@@ -1,0 +1,46 @@
+name: README Windows onboarding
+
+on:
+  push:
+    branches:
+      - ci/windows-onboarding
+    paths:
+      - .github/workflows/windows-onboarding.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch the published S20 source only
+        run: |
+          $sha = 'e3ae5c77aed9223206d967b91f3f3816939c78d8'
+          $repo = Join-Path $env:RUNNER_TEMP 'public-bobo-ai'
+          git init -q $repo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $repo fetch --no-tags --depth=1 https://github.com/cprime7113-cmd/bobo-ai.git $sha
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $repo checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $repo rev-parse HEAD).Trim() -ne $sha) { throw 'Unexpected checkout' }
+          "BOBO_CHECKOUT=$repo" >> $env:GITHUB_ENV
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-fresh-bobo')" >> $env:GITHUB_ENV
+          "RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+      - name: Run the README release build and tests
+        run: |
+          Set-Location -LiteralPath $env:BOBO_CHECKOUT
+          rustc -Vv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath 'target/release/bobo-ai.exe')) {
+            throw 'The documented executable was not built'
+          }
