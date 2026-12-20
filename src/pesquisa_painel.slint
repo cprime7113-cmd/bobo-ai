@@ -1,0 +1,199 @@
+import { ScrollView } from "std-widgets.slint";
+
+// Only user-facing, sanitized operation summaries belong in these rows.
+// A source index is resolved by the parent; this component never accepts URLs.
+export struct ResearchStep {
+    title: string,
+    detail: string,
+    source-index: int,
+}
+
+component PanelAction inherits Rectangle {
+    in property <string> label;
+    in property <string> a11y-label: root.label;
+    callback invoked();
+    public function focus-control() { keys.focus(); }
+    forward-focus: keys;
+
+    height: 27px;
+    border-radius: 6px;
+    background: hit-area.has-hover ? #343a44 : #282d35;
+    border-color: #edb270;
+    border-width: keys.has-focus ? 1px : 0px;
+    accessible-role: button;
+    accessible-label: root.a11y-label;
+    accessible-action-default => { root.invoked(); }
+
+    Text {
+        x: 6px;
+        width: max(0px, parent.width - 12px);
+        height: parent.height;
+        text: root.label;
+        color: #f1f2f5;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    hit-area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.invoked(); }
+    }
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                root.invoked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component OperationRow inherits Rectangle {
+    in property <ResearchStep> step;
+    callback open-source(int);
+
+    min-width: 0px;
+    background: #22252b;
+    border-radius: 7px;
+
+    VerticalLayout {
+        padding: 9px;
+        spacing: 5px;
+        Text {
+            min-width: 0px;
+            text: root.step.title;
+            color: #f1f2f5;
+            font-size: 13px;
+            font-weight: 620;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 40px;
+        }
+        if root.step.detail != "": Text {
+            min-width: 0px;
+            text: root.step.detail;
+            color: #aab2bf;
+            font-size: 12px;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 57px;
+        }
+        if root.step.source-index >= 0: HorizontalLayout {
+            height: 27px;
+            alignment: end;
+            PanelAction {
+                width: 91px;
+                label: "Abrir fonte";
+                a11y-label: "Abrir fonte: " + root.step.title;
+                invoked => { root.open-source(root.step.source-index); }
+            }
+        }
+    }
+}
+
+export component ResearchPanel inherits Rectangle {
+    in property <[ResearchStep]> entries;
+    in property <bool> active;
+    callback close-panel();
+    callback open-source(int);
+
+    // The parent may call this after an explicit request to open the panel.
+    // Changes in active status or arrivals of events do not steal keyboard focus.
+    public function focus-panel() { collapse.focus-control(); }
+    forward-focus: panel-keys;
+    background: #1d2026;
+    border-color: #dbe3f01a;
+    border-width: 1px;
+    border-radius: 9px;
+    clip: true;
+    accessible-role: complementary;
+    accessible-label: "Operações de pesquisa";
+
+    panel-keys := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-panel();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 11px;
+            spacing: 8px;
+            HorizontalLayout {
+                height: 30px;
+                spacing: 7px;
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: "Operações de pesquisa";
+                    font-size: 15px;
+                    font-weight: 680;
+                    color: #f1f2f5;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                collapse := PanelAction {
+                    width: 74px;
+                    label: "Recolher";
+                    a11y-label: "Recolher operações de pesquisa";
+                    invoked => { root.close-panel(); }
+                }
+            }
+            HorizontalLayout {
+                height: 16px;
+                spacing: 6px;
+                if root.active: Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    background: #edb270;
+                    border-radius: 3px;
+                }
+                Text {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    text: root.active ? "Pesquisa em andamento" : "Registro deste turno";
+                    font-size: 11px;
+                    color: root.active ? #edb270 : #aab2bf;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: #dbe3f01a;
+            }
+            if root.entries.length == 0: Text {
+                min-width: 0px;
+                text: root.active ? "Aguardando o primeiro registro." : "Nenhuma operação de pesquisa neste turno.";
+                font-size: 13px;
+                color: #aab2bf;
+                wrap: word-wrap;
+            }
+            operations := ScrollView {
+                min-height: 0px;
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: always-off;
+                content-x: 0px;
+                VerticalLayout {
+                    width: max(0px, operations.visible-width - 6px);
+                    alignment: start;
+                    spacing: 6px;
+                    padding-bottom: 3px;
+                    for entry in root.entries: OperationRow {
+                        step: entry;
+                        open-source(index) => {
+                            if index >= 0 { root.open-source(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

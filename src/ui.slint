@@ -1,0 +1,2209 @@
+import { ResearchPanel, ResearchStep } from "pesquisa_painel.slint";
+import { ScrollView, LineEdit, CheckBox, Palette } from "std-widgets.slint";
+export struct SourceRow { label:string, title:string, domain:string, from-cache:bool }
+export struct QuickEntry { label:string, detail:string, value:string }
+export struct TextRun { text:string, link-id:int }
+export struct MessageBlock { code:bool, language:string, text:string, runs:[TextRun], rich:styled-text }
+export struct ActivityRow { id:string, label:string, detail:string, status:string, elapsed:string, runs:[TextRun], rich:styled-text }
+export struct DiffRow { kind:string, text:string }
+struct CardAction { label:string, accessible-title:string, detail:string, icon:image, action:string, project-needed:bool }
+export struct Turn {
+    author:string, timestamp:string, body:string, mine:bool, sources:[SourceRow],
+    metrics:string, reasoning:string, reasoning-label:string, blocks:[MessageBlock], can-restore:bool,
+    activity:[ActivityRow], activity-summary:string
+}
+global Skin {
+    out property <color> canvas:#17191e;
+    out property <color> sidebar:#13151a;
+    out property <color> composer:#20232a;
+    out property <color> recessed:#13151a;
+    out property <color> panel:#1d2026;
+    out property <color> dialog:#22252b;
+    out property <color> scrim:#000a;
+    out property <color> raised:#252930;
+    out property <color> action:#323842;
+    out property <color> selection:#414956;
+    out property <color> hover:#2b3038;
+    out property <color> line:#dbe3f01a;
+    out property <color> text:#f1f2f5;
+    out property <color> body:#d4d8df;
+    out property <color> muted:#aab2bf;
+    out property <color> amber:#edb270;
+    out property <color> amber-ink:#211b13;
+    out property <color> amber-hover:#f4c58c;
+    out property <color> active-focus:#edb270;
+    out property <color> danger-fill:#39292e;
+    out property <color> danger-hover:#493238;
+    out property <color> danger-text:#ffb5bf;
+    out property <color> focus:#91c8ff;
+}
+export struct TrajectoryGroup { title:string, subtitle:string, rows:[ActivityRow] }
+export struct StatMetric { label:string, value:string, detail:string }
+export struct RowMeasure { name:string, row-top:length, row-height:length, item-top:length, item-height:length }
+struct ShellItem { label:string, cmd:string, available:bool }
+component Btn inherits Rectangle {
+    in property <string> label;
+    in property <length> label-size:14px;
+    in property <length> side-pad:10px;
+    out property <bool> label-fits:root.label=="" || root.width+1.5px>=label-measure.preferred-width+2*root.side-pad+(root.has-icon || root.symbol!="" ? 22px : 0px);
+    label-measure:=Text{
+        visible:false; text:root.label; font-size:root.label-size; font-weight:root.emphasis ? 600 : 400; wrap:no-wrap;
+    }
+    in property <string> symbol;
+    in property <image> svg-icon;
+    private property <bool> has-icon:root.svg-icon.width>0;
+    in property <bool> selected;
+    in property <bool> primary;
+    // Primary defines emphasis; only Nova conversa and enabled Enviar opt into amber.
+    in property <bool> accent;
+    in property <bool> destructive;
+    private property <bool> use-accent:root.accent && root.enabled;
+    private property <bool> emphasis:root.primary || root.selected || root.destructive || root.use-accent;
+    private property <color> foreground:root.use-accent ? Skin.amber-ink : root.destructive ? Skin.danger-text :
+        root.emphasis || root.checked ? Skin.text : Skin.body;
+    in property <bool> left;
+    in property <bool> enabled:true;
+    callback hit();
+    height:36px; border-radius:7px; min-width:0px;
+    background:root.use-accent ? (t.has-hover ? Skin.amber-hover : Skin.amber) :
+        root.destructive ? (t.has-hover ? Skin.danger-hover : Skin.danger-fill) :
+        root.checked ? Skin.selection :
+        root.primary ? (t.has-hover ? Skin.selection : Skin.action) :
+        t.has-hover ? Skin.hover : root.selected ? Skin.raised : transparent;
+    opacity:enabled ? 1 : 0.45;
+    horizontal-stretch:1;
+    HorizontalLayout {
+        padding-left:root.label=="" ? 4px : root.side-pad; padding-right:root.label=="" ? 4px : root.side-pad; spacing:root.label=="" ? 0px : 7px; alignment:root.left ? start : center;
+        if root.has-icon: Image {
+            source:root.svg-icon; width:15px; height:parent.height;
+            image-fit:contain; colorize:root.foreground;
+        }
+        if !root.has-icon && root.symbol != "": Text { vertical-alignment:center;text:root.symbol; font-family:"Segoe MDL2 Assets";font-size:15px;color:root.foreground; }
+        if root.label != "": Text { vertical-alignment:center;text:root.label; font-size:root.label-size; font-weight:root.emphasis ? 600 : 400; color:root.foreground;overflow:elide; }
+    }
+    t:=TouchArea{enabled:root.enabled;mouse-cursor:pointer;clicked=>{keys.focus();root.hit();}}
+    accessible-role:button; accessible-label:label; accessible-action-default=>{if enabled {hit();}}
+    in property <bool> checkable;
+    in property <bool> checked;
+    out property <bool> focused:keys.has-focus;
+    public function focus-control(){keys.focus();}
+    forward-focus: keys;
+    border-color: root.use-accent ? Skin.amber-ink : Skin.active-focus;
+    border-width: keys.has-focus && root.enabled ? 1px : 0px;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    keys:=FocusScope {
+        x:0px; width:0px; enabled:root.enabled;
+        key-pressed(event)=>{
+            if root.enabled && (event.text==Key.Return || event.text==Key.Space) {
+                root.hit();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+component FocusBtn inherits Btn {}
+// Slint's HorizontalLayout alignment is along X. This starts a vertical
+// axis inside the row so fixed-height children are actually centered on Y.
+component CenterY inherits VerticalLayout { alignment:center; }
+component ComposerPill inherits FocusBtn {
+    border-radius:13px;
+    border-color:#b48759;
+}
+component Caption inherits Text { vertical-alignment:center; color:Skin.muted;font-size:12px;overflow:elide; }
+component FullNumber inherits Text {
+    overflow:clip; wrap:no-wrap; vertical-alignment:center;
+    out property <bool> fits:root.width+1.5px>=root.preferred-width;
+}
+component Logo inherits Rectangle {
+    background:Skin.amber;border-radius:self.width*0.28;
+    Path {x:parent.width*0.19;y:parent.height*0.18;width:parent.width*0.62;height:parent.height*0.64;viewbox-width:40;viewbox-height:40;fill:#231914;commands:"M0 36 L19 2 L28 18 L18 36 Z M23 36 L31 22 L39 36 Z";}
+}
+component LocalKeyLink inherits Rectangle {
+    in property <TextRun> run;
+    in property <bool> enabled:true;
+    out property <bool> focused:key.has-focus;
+    callback reveal(int);
+    callback focused-id(int);
+    public function focus-control(){key.focus();}
+    height:key.has-focus && root.enabled ? 25px : 0px;
+    min-width:0px; clip:true;
+    background:#263348; border-radius:5px; border-width:key.has-focus ? 1px : 0px; border-color:#91ccff;
+    forward-focus:key;
+    accessible-role:button;
+    accessible-label:"Abrir local de "+root.run.text+" no Explorador de Arquivos";
+    accessible-enabled:root.enabled;
+    accessible-action-default=>{if root.enabled {root.reveal(root.run.link-id);}}
+    Caption {x:7px;width:max(0px,parent.width - 14px);height:parent.height;
+        text:"↗ "+root.run.text; color:#a9d7ff; font-size:11px;
+    }
+    key:=FocusScope{
+        x:0px; width:0px; enabled:root.enabled;
+        key-pressed(event)=>{
+            if root.enabled && (event.text==Key.Return || event.text==Key.Space) {
+                root.reveal(root.run.link-id);
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus=>{if self.has-focus {root.focused-id(root.run.link-id);}}
+    }
+}
+component MixedLocalText inherits VerticalLayout {
+    in property <styled-text> rich;
+    in property <[TextRun]> runs;
+    in property <string> plain;
+    in property <color> foreground:#e9ebef;
+    in property <length> font-size:15px;
+    in property <int> max-lines:0;
+    in property <bool> enabled:true;
+    in property <int> focus-id;
+    in property <int> focus-rev;
+    callback reveal(int);
+    callback focused-id(int);
+    callback geometry(length,length,length,length,length);
+    in property <int> measure-rev;
+    min-width:0px;
+    rendered:=StyledText {
+        text:root.rich; default-color:root.foreground; default-font-size:root.font-size;
+        link-color:#8ac9ff; selectable:true; min-width:0px; max-lines:root.max-lines;
+        vertical-alignment:top;
+        accessible-role:text; accessible-label:root.plain;
+        link-clicked(destination)=>{
+            if root.enabled && destination.is-float() && destination.to-float()>0 {
+                root.reveal(destination.to-float());
+            }
+        }
+        property <int> measure:root.measure-rev;
+        changed measure=>{root.geometry(self.width,self.height,self.preferred-width,self.absolute-position.x,self.absolute-position.y);}
+    }
+    if root.enabled: VerticalLayout {
+        for run in root.runs: VerticalLayout {
+            if run.link-id>0: LocalKeyLink{
+                run:run; enabled:root.enabled;
+                reveal(id)=>{root.reveal(id);}
+                focused-id(id)=>{root.focused-id(id);}
+                property <int> probe:root.focus-rev;
+                changed probe=>{if root.focus-id==run.link-id {self.focus-control();}}
+            }
+        }
+    }
+}
+component OverviewScroll inherits ScrollView {
+    in property <string> body;
+    in property <[TextRun]> path-runs;
+    in property <styled-text> path-rich;
+    in property <int> focus-id;
+    in property <int> focus-rev;
+    callback reveal(int);
+    callback focused-id(int);
+    vertical-stretch:1;
+    horizontal-scrollbar-policy:always-off;
+    content-y:0px;
+    VerticalLayout {
+        x:0px; y:0px; width:parent.width - 16px;
+        alignment:start;
+        if root.path-runs.length==0: Text{text:root.body;wrap:char-wrap;vertical-alignment:top;color:#e4e7ed;}
+        if root.path-runs.length>0: MixedLocalText{
+            plain:root.body;rich:root.path-rich;runs:root.path-runs;foreground:#e4e7ed;font-size:14px;
+            focus-id:root.focus-id;focus-rev:root.focus-rev;
+            reveal(id)=>{root.reveal(id);}
+            focused-id(id)=>{root.focused-id(id);}
+        }
+    }
+}
+component ActivityLine inherits VerticalLayout {
+    in property <ActivityRow> entry;
+    in property <bool> enabled:true;
+    in property <int> focus-id;
+    in property <int> focus-rev;
+    callback reveal(int);
+    callback focused-id(int);
+    private property <bool> error:root.entry.status=="error";
+    private property <bool> running:root.entry.status=="running";
+    private property <bool> interrupted:root.entry.status=="interrupted";
+    private property <bool> status-visible:root.entry.status!="";
+    in property <int> center-revision;
+    callback row-measured(RowMeasure);
+    changed center-revision=>{
+        root.row-measured({name:"activity-status",row-top:activity-header.absolute-position.y,row-height:activity-header.height,
+            item-top:status-glyph.absolute-position.y,item-height:status-glyph.height});
+    }
+    padding-left:3px; padding-right:3px; padding-top:2px; padding-bottom:2px; spacing:2px;
+    activity-header:=HorizontalLayout {
+        spacing:6px;
+        CenterY { width:11px;
+            status-glyph:=Text{
+                height:16px; font-size:11px; vertical-alignment:center; horizontal-alignment:center;
+                text:root.error ? "!" : root.running ? "●" : root.interrupted ? "–" : "✓";
+                color:root.error ? #ff98a4 : root.running ? #ffb88e : root.interrupted ? #c4a7a0 : #9dd4bf;
+            }
+        }
+        if root.entry.runs.length==0: Text{
+            text:root.entry.label; color:root.error ? #ffb5bf : #e1d8d5;
+            font-size:12px; wrap:char-wrap; min-width:0px; horizontal-stretch:1;
+        }
+        if root.entry.runs.length>0: MixedLocalText{
+            plain:root.entry.label; rich:root.entry.rich; runs:root.entry.runs;
+            font-size:12px; foreground:root.error ? #ffb5bf : #e1d8d5;
+            enabled:root.enabled; horizontal-stretch:1;
+            focus-id:root.focus-id; focus-rev:root.focus-rev;
+            reveal(id)=>{root.reveal(id);}
+            focused-id(id)=>{root.focused-id(id);}
+        }
+        if root.status-visible: Caption{
+            text:root.error ? "Erro" : root.running ? "Em andamento" : root.interrupted ? "Interrompida" : "Concluída";
+            color:root.error ? #ff98a4 : root.running ? #ffba97 : root.interrupted ? #cfb9b0 : #b3d1c2;
+            font-size:10px; min-width:72px; horizontal-alignment:right;
+        }
+        if root.entry.elapsed!="": Caption {
+            text:root.entry.elapsed; color:#b3a6a1; font-size:10px; min-width:32px;
+            horizontal-alignment:right;
+        }
+    }
+    if root.entry.detail!="": activity-detail:=VerticalLayout{
+        property <bool> open:false;
+        padding-left:17px;
+        FocusBtn{
+            height:20px; left:true; side-pad:4px; label-size:10px;
+            label:activity-detail.open ? "Recolher detalhe" : "Ver detalhe";
+            enabled:root.enabled; hit=>{activity-detail.open=!activity-detail.open;}
+        }
+        if activity-detail.open: Text {
+            text:root.entry.detail; color:root.error ? #ffb7c2 : #c5b7b0;
+            font-size:11px; wrap:char-wrap; min-width:0px;
+        }
+    }
+}
+component ActivityPanel inherits Rectangle{
+    in property <[ActivityRow]> rows;
+    in property <string> phase;
+    in property <string> waiting;
+    in property <string> summary;
+    in property <bool> active;
+    in property <bool> compact;
+    in property <bool> enabled:true;
+    in property <int> focus-id;
+    in property <int> focus-rev;
+    in property <int> scroll-rev;
+    in property <int> measure-rev;
+    callback reveal(int);
+    callback focused-id(int);
+    callback measured(bool,length,length,length,int,length,length);
+    property <bool> expanded:false;
+    property <bool> all-rows:false;
+    private property <bool> open:root.active || root.expanded;
+    private property <int> visible-start:root.all-rows ? 0 : max(0,root.rows.length - 12);
+    private property <length> body-limit:root.compact ? 98px : 158px;
+    changed active=>{if !root.active {root.expanded=false;root.all-rows=false;}}
+    background:Skin.panel; border-radius:9px;
+    min-width:0px;
+    // Explicit bounded height keeps the composer on screen while the trail scrolls.
+    height:32px + (root.open && root.waiting!="" ? 19px : 0px)
+        + (root.open && root.rows.length>0 ? min(root.body-limit,max(24px,trail-list.preferred-height)) : 0px);
+    VerticalLayout{
+        padding:5px; spacing:0px;
+        heading:=Rectangle{
+            height:22px;
+            if root.active: Caption{
+                x:5px;width:max(0px,parent.width - 10px);height:parent.height;
+                text:"●  "+root.phase;color:Skin.text;font-size:12px;font-weight:650;
+            }
+            if !root.active: FocusBtn{
+                width:parent.width; height:parent.height; left:true; side-pad:5px; label-size:11px;
+                enabled:root.enabled;
+                label:(root.open ? "▾  " : "▸  ")+root.summary;
+                accessible-label:(root.open ? "Recolher " : "Expandir ")+root.summary;
+                hit=>{root.expanded=!root.expanded;}
+            }
+        }
+        Caption{
+            visible:root.open && root.waiting!="";
+            height:root.open && root.waiting!="" ? 19px : 0px;
+            text:root.waiting; color:Skin.body; font-size:11px; horizontal-stretch:1;
+        }
+        trail-scroll:=ScrollView{
+            min-height:0px; vertical-stretch:1; horizontal-scrollbar-policy:always-off;
+            visible:root.open && root.rows.length>0;
+            content-x:0px; content-y:0px;
+            trail-list:=VerticalLayout{
+                x:0px; y:0px; width:max(0px,trail-scroll.width - 12px);
+                spacing:2px;alignment:start;
+                if root.visible-start>0: FocusBtn{
+                    height:21px; left:true; label-size:11px;
+                    label:"Mostrar mais "+root.visible-start+" ações";
+                    enabled:root.enabled; hit=>{root.all-rows=true;trail-scroll.content-y=0px;}
+                }
+                for row[j] in root.rows: VerticalLayout {
+                    if j>=root.visible-start: ActivityLine {
+                        entry:row; enabled:root.enabled; focus-id:root.focus-id; focus-rev:root.focus-rev;
+                        reveal(id)=>{root.reveal(id);}
+                        focused-id(id)=>{root.focused-id(id);}
+                    }
+                }
+            }
+        }
+    }
+    changed scroll-rev=>{
+        if root.open {
+            trail-scroll.content-y= -min(32px,max(0px,trail-scroll.content-height - trail-scroll.visible-height));
+        }
+    }
+    changed measure-rev=>{
+        root.measured(root.open,trail-scroll.visible-height,trail-scroll.content-y,
+            trail-scroll.content-width - trail-scroll.visible-width,root.rows.length,heading.absolute-position.x+10px,heading.absolute-position.y+10px);
+    }
+}
+component SidebarHint inherits Rectangle {
+    in property <string> label;
+    max-width:360px; background:Skin.panel; border-width:1px; border-color:Skin.line; border-radius:6px;
+    VerticalLayout {
+        padding-left:9px; padding-right:9px; padding-top:6px; padding-bottom:6px;
+        Text{text:root.label; color:Skin.text; font-size:12px; wrap:word-wrap;}
+    }
+}
+component SidebarIcon inherits FocusBtn {
+    in property <string> tip;
+    height:26px;
+    accessible-label:root.tip;
+    Tooltip { SidebarHint{label:root.tip;} }
+}
+component SidebarProjectPicker inherits FocusBtn {
+    in property <string> project-name;
+    in property <string> project-path;
+    in property <bool> icon-only;
+    out property <length> chevron-left:picker-chevron.x;
+    out property <length> chevron-width:picker-chevron.width;
+    out property <length> chevron-center-y:picker-chevron.y+picker-chevron.height/2;
+    out property <length> label-right:picker-name.x+picker-name.width;
+    height:28px;
+    left:!root.icon-only;
+    svg-icon:@image-url("icons/folder-open.svg");
+    accessible-label:"Selecionar projeto. Projeto atual: "+root.project-name;
+    picker-name:=Text {
+        visible:!root.icon-only;
+        x:25px; width:max(0px,picker-chevron.x - self.x - 5px); height:root.height;
+        text:root.project-name; font-size:12px; color:Skin.body;
+        vertical-alignment:center; overflow:elide;
+    }
+    picker-chevron:=Image {
+        visible:!root.icon-only;
+        x:root.width - 19px; y:(root.height - self.height)/2;
+        width:12px; height:12px; source:@image-url("icons/sidebar-chevron.svg"); colorize:Skin.muted;
+    }
+    if root.project-path!="": Tooltip {
+        Rectangle {
+            max-width:440px; background:Skin.panel; border-width:1px; border-color:Skin.line; border-radius:6px;
+            VerticalLayout {
+                padding-left:9px; padding-right:9px; padding-top:6px; padding-bottom:6px;
+                Text { text:root.project-path; font-size:12px; color:Skin.text; wrap:char-wrap; }
+            }
+        }
+    }
+}
+component SidebarChoiceRow inherits FocusBtn {
+    height:32px; label-size:12px; left:true; side-pad:9px;
+}
+component HistoryRow inherits Rectangle {
+    in property <string> caption;
+    in property <bool> pinned;
+    in property <bool> selected;
+    in property <bool> enabled:true;
+    callback activate();
+    callback options();
+    in property <bool> group-start:false;
+    out property <length> row-height:40px;
+    out property <length> group-height:24px;
+    private property <length> offset:root.group-start ? root.group-height : 0px;
+    height:root.row-height + root.offset; min-width:0px; horizontal-stretch:1; clip:true;
+    if root.group-start: Caption {
+        x:8px; y:0px; height:22px; width:parent.width - 16px;
+        text:root.pinned ? "Fixadas" : "Recentes"; color:Skin.muted; font-size:11px; font-weight:600;
+    }
+    out property <length> menu-center-x:menu-control.x+menu-control.width/2;
+    out property <length> menu-center-y:menu-control.y+menu-control.height/2;
+    out property <length> title-width:title-control.width;
+    out property <length> menu-width:menu-control.width;
+    out property <length> icon-width:menu-mark.width;
+    out property <length> title-center-x:title-control.x+title-control.width/2;
+    out property <bool> title-focused:title-control.focused;
+    out property <bool> menu-focused:menu-control.focused;
+    out property <bool> menu-fits:menu-control.width==34px && title-control.width>0px
+        && title-control.x+title-control.width <= menu-control.x
+        && menu-control.x+menu-control.width <= root.width
+        && menu-mark.x>=0px && menu-mark.x+menu-mark.width <= menu-control.width
+        && menu-mark.y>=0px && menu-mark.y+menu-mark.height <= menu-control.height;
+    public function open-menu() {
+        if root.enabled { root.options(); }
+    }
+    title-control:=FocusBtn {
+        x:0px; y:root.offset; width:max(0px,parent.width - 38px); height:root.row-height;
+        clip:true; selected:root.selected; enabled:root.enabled;
+        accessible-label:root.caption;
+        hit=>{root.activate();}
+        if root.pinned: Text {
+            x:6px; y:0px; width:15px; height:parent.height;
+            text:"\u{e718}"; font-family:"Segoe MDL2 Assets"; font-size:13px;
+            vertical-alignment:center; horizontal-alignment:center; color:Skin.amber;
+        }
+        Text {
+            x:root.pinned ? 25px : 8px; y:0px; height:parent.height; width:max(0px,parent.width - self.x - 5px);
+            text:root.caption; wrap:no-wrap; overflow:elide;
+            vertical-alignment:center; color:root.selected ? #f6f2ed : #d0d5df;
+            font-size:13px; font-weight:root.selected ? 550 : 400;
+        }
+    }
+    menu-control:=FocusBtn {
+        x:max(0px,parent.width - self.width); y:root.offset; width:34px; height:root.row-height;
+        selected:root.selected; enabled:root.enabled;
+        accessible-label:"Opções da conversa: "+root.caption;
+        hit=>{root.open-menu();}
+        menu-mark:=Rectangle {
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            width:15px; height:3px;
+            for dot in [0, 1, 2]: Rectangle {
+                x:dot*6px; y:0px; width:3px; height:3px; border-radius:1px;
+                background:root.selected ? Skin.text : #e3e7ef;
+            }
+        }
+    }
+}
+component HomeChoice inherits ComposerPill {
+    in property <string> detail;
+    height:28px;
+    label-size:12px;
+    side-pad:8px;
+    border-width:1px;
+    border-color:root.focused ? #b48759 : Skin.line;
+    accessible-description:root.detail;
+}
+component QuickRow inherits FocusBtn {
+    in property <string> detail;
+    label-size:13px;
+    height:29px;
+    left:true;
+    selected:true;
+    accessible-description:root.detail;
+}
+component CodeCard inherits Rectangle {
+    in property <string> language;
+    in property <string> body;
+    in property <bool> enabled:true;
+    callback copy-code();
+    background:Skin.recessed; border-radius:9px;
+    VerticalLayout {
+        padding:12px; spacing:9px;
+        HorizontalLayout {
+            height:26px; spacing:8px;
+            Text{text:"</>"; color:Skin.muted; font-size:13px; font-family:"Consolas"; vertical-alignment:center;}
+            Caption{text:root.language=="" ? "Código" : root.language; color:Skin.muted; horizontal-stretch:1; font-family:"Consolas";}
+            FocusBtn{width:75px; height:26px; label-size:12px; selected:true; label:"Copiar"; enabled:root.enabled;
+                accessible-label:"Copiar bloco de código"; hit=>{root.copy-code();}}
+        }
+        Rectangle{height:1px;}
+        Text{text:root.body; font-family:"Consolas"; font-size:13px; vertical-alignment:top; color:#e0e4ed; wrap:char-wrap;}
+    }
+}
+component DeltaLine inherits Rectangle {
+    in property <string> kind;
+    in property <string> body;
+    private property <bool> addition:root.kind=="add" || root.kind=="added" || root.kind=="+" || root.kind=="adicionada";
+    private property <bool> removal:root.kind=="remove" || root.kind=="removed" || root.kind=="-" || root.kind=="removida";
+    private property <bool> marked:(root.addition && root.body.starts-with("+")) || (root.removal && (root.body.starts-with("-") || root.body.starts-with("−")));
+    background:root.addition ? #1d382d : root.removal ? #42292d : Skin.panel;
+    HorizontalLayout {
+        padding-left:8px; padding-right:8px; padding-top:3px; padding-bottom:3px; spacing:6px;
+        if !root.marked: Text{
+            text:root.addition ? "+" : root.removal ? "−" : " ";
+            color:root.addition ? #bae9d0 : root.removal ? #ffb5bb : #b7bdcb;
+            width:12px; font-family:"Consolas"; font-size:13px; vertical-alignment:top;
+        }
+        Text{
+            text:root.body; color:root.addition ? #d5f2e0 : root.removal ? #f8d7d9 : #d7dce8;
+            min-width:0px; font-family:"Consolas"; font-size:13px; wrap:char-wrap; vertical-alignment:top;
+        }
+    }
+}
+export component App inherits Window {
+    in property <string> app-window-title:"Bobo AI Agent";
+    title:root.app-window-title; background:Skin.canvas; default-font-family:"Segoe UI"; default-font-size:15px;
+    preferred-width:1070px; preferred-height:740px; min-width:760px; min-height:560px;
+    in-out property <int> conversation-view:0;
+    private property <bool> empty-chat:root.turns.length==0 && !root.working;
+    private property <bool> center-prompt:root.conversation-view==0 && root.empty-chat;
+    in-out property <int> trajectory-filter:0;
+    in-out property <int> trajectory-page:0;
+    in property <int> trajectory-page-count:1;
+    in property <[TrajectoryGroup]> trajectory-groups;
+    in property <[StatMetric]> stat-metrics;
+    in property <bool> can-copy-last:root.turns.length>0;
+    callback conversation-view-changed(int);
+    callback trajectory-filter-changed(int);
+    callback trajectory-page-changed(int);
+    callback shell-command(string);
+    changed conversation-view=>{root.conversation-view-changed(root.conversation-view);}
+    changed trajectory-filter=>{root.trajectory-page=0;root.first-group-open=false;root.trajectory-filter-changed(root.trajectory-filter);}
+    changed trajectory-page=>{root.first-group-open=false;root.trajectory-page-changed(root.trajectory-page);}
+    changed active=>{root.first-group-open=false;}
+    private property <bool> compact:root.width<940px;
+    private property <bool> sidebar-expanded:true;
+    private property <int> sidebar-popup:0;
+    private property <int> sidebar-cursor:0;
+    private property <string> sidebar-active-project:root.missing || root.sidebar-project-name=="" ? "Nenhuma pasta vinculada" : root.sidebar-project-name;
+    private property <length> sidebar-anchor:root.sidebar-expanded ?
+        (root.sidebar-popup==1 ? project-select.absolute-position.y : sidebar-tools-button.absolute-position.y) :
+        (root.sidebar-popup==1 ? rail-project.absolute-position.y : rail-tools.absolute-position.y);
+    private property <[ShellItem]> sidebar-rail-actions:[
+        {label:"Backup",cmd:"backup",available:!root.busy && !root.missing},
+        {label:"Desempenho",cmd:"perf",available:!root.busy && !root.missing},
+        {label:"Sair",cmd:"quit",available:!root.busy},
+    ];
+    private property <[ShellItem]> sidebar-engine-actions:root.engine-managed ? [
+        {label:"Motor local",cmd:"engine-settings",available:!root.busy},
+        {label:"Logs do Basalt",cmd:"logs",available:true},
+        {label:"Configurações",cmd:"settings",available:!root.busy},
+        {label:"Liberar VRAM",cmd:"free",available:root.free-reason==""},
+        {label:root.online ? "Desligar Basalt" : "Ligar Basalt",cmd:"power",available:!root.busy},
+    ] : [
+        {label:"Motor local",cmd:"engine-settings",available:!root.busy},
+        {label:"Liberar VRAM",cmd:"free",available:root.free-reason==""},
+    ];
+    private property <int> sidebar-rail-count:root.sidebar-expanded ? 0 : root.sidebar-rail-actions.length;
+    private property <int> sidebar-option-count:root.sidebar-popup==1 ? 1+root.recent-projects.length
+        : root.sidebar-rail-count+root.sidebar-engine-actions.length;
+    changed sidebar-expanded=>{root.sidebar-popup=0;}
+    function sidebar-show(kind:int) {
+        if root.page!=0 {return;}
+        if root.sidebar-popup==kind {root.sidebar-close();return;}
+        root.sidebar-cursor=0;
+        root.sidebar-popup=kind;
+        sidebar-popup-keys.focus();
+    }
+    function sidebar-close() {
+        if root.sidebar-popup==1 {
+            if root.sidebar-expanded {project-select.focus-control();} else {rail-project.focus-control();}
+        } else if root.sidebar-popup==2 {
+            if root.sidebar-expanded {sidebar-tools-button.focus-control();} else {rail-tools.focus-control();}
+        }
+        root.sidebar-popup=0;
+    }
+    function sidebar-choose(i:int) {
+        if root.page!=0 || i<0 || i>=root.sidebar-option-count {return;}
+        if root.sidebar-popup==1 {
+            if root.busy {return;}
+            root.sidebar-close();
+            if i==0 {root.action("folder");} else {root.open-recent(i - 1);}
+        } else if root.sidebar-popup==2 {
+            let item=i<root.sidebar-rail-count ? root.sidebar-rail-actions[i] : root.sidebar-engine-actions[i - root.sidebar-rail-count];
+            if !item.available {return;}
+            root.sidebar-close();
+            if item.cmd=="quit" {root.shell-command("quit");} else {root.action(item.cmd);}
+        }
+    }
+    private property <bool> first-group-open:false;
+    private property <int> menu-index:-1;
+    private property <int> menu-row:0;
+    private property <length> last-menu-pointer-x:-1000px;
+    private property <length> last-menu-pointer-y:-1000px;
+    private property <bool> telemetry-open:false;
+    private property <color> popover-surface:Skin.raised;
+    private property <color> popover-line:Skin.line;
+    private property <[ShellItem]> menu-items:root.menu-index==0 ? [
+        {label:"Nova conversa", cmd:"new", available:!root.busy},
+        {label:"Escolher projeto…", cmd:"folder", available:!root.busy},
+        {label:"Backup", cmd:"backup", available:!root.busy && !root.missing},
+        {label:"Configurações…", cmd:"settings", available:!root.busy && root.engine-managed},
+        {label:"Sair", cmd:"quit", available:!root.busy}
+    ] : root.menu-index==1 ? [
+        {label:"Copiar última resposta", cmd:"copy-last", available:root.can-copy-last}
+    ] : root.menu-index==2 ? [
+        {label:"Chat", cmd:"view-chat", available:true},
+        {label:"Trajetória", cmd:"view-trail", available:true},
+        {label:"Estatísticas", cmd:"view-stats", available:true},
+        {label:root.sidebar-expanded ? "Recolher barra lateral" : "Expandir barra lateral",cmd:"sidebar", available:true}
+    ] : root.menu-index==4 ? [
+        {label:"Arquivo", cmd:"", available:true},
+        {label:"Editar", cmd:"", available:true},
+        {label:"Exibir", cmd:"", available:true},
+        {label:"Ajuda", cmd:"", available:true}
+    ] : [
+        {label:"Guia do Bobo", cmd:"guide", available:true},
+        {label:"Logs do Basalt", cmd:"logs", available:root.engine-managed},
+        {label:"Sobre o Bobo", cmd:"about", available:true}
+    ];
+    public function show-about(body:string) {
+        root.about-body=body;
+        root.page=14;
+        about-close.focus-control();
+    }
+    private property <string> about-body;
+    function close-about() {
+        root.page=0;
+        app-menu.focus-control();
+    }
+    changed page=>{
+        if root.page!=0 {root.menu-index=-1;root.telemetry-open=false;}
+    }
+    function close-menu(){
+        if root.menu-index<0 {return;}
+        root.menu-index=-1;root.menu-row=0;app-menu.focus-control();
+    }
+    function open-app-menu(){
+        if root.page!=0 {return;}
+        if root.menu-index>=0 {root.close-menu();return;}
+        root.telemetry-open=false;
+        root.menu-index=4;root.menu-row=0;menu-keys.focus();
+    }
+    function back-to-menu(){
+        if root.menu-index>=0 && root.menu-index<4 {
+            root.menu-row=root.menu-index;root.menu-index=4;menu-keys.focus();
+        }
+    }
+    function close-telemetry(){
+        if !root.telemetry-open {return;}
+        root.telemetry-open=false;system-menu.focus-control();
+    }
+    function toggle-telemetry(){
+        if root.page!=0 {return;}
+        if root.telemetry-open {root.close-telemetry();return;}
+        root.menu-index=-1;root.telemetry-open=true;telemetry-keys.focus();
+    }
+    function focus-telemetry-action(reverse:bool){
+        if compact-action.enabled && clear-action.enabled {
+            if clear-action.focused || (!compact-action.focused && !reverse) {
+                compact-action.focus-control();
+            } else {
+                clear-action.focus-control();
+            }
+        } else if clear-action.enabled {clear-action.focus-control();}
+        else if compact-action.enabled {compact-action.focus-control();}
+    }
+    function active-view-item(i:int)->bool {
+        return root.menu-index==2 && i>=0 && i<=2 && root.conversation-view==i;
+    }
+    function show-menu(n:int){
+        if root.page!=0 {return;}
+        if root.menu-index==n {root.close-menu();return;}
+        root.menu-index=n;root.menu-row=n==2 ? root.conversation-view : 0;menu-keys.focus();
+    }
+    function select-menu(i:int){
+        if i<0 || i>=root.menu-items.length || !root.menu-items[i].available {return;}
+        if root.menu-index==4 {root.show-menu(i);return;}
+        root.dispatch-menu(root.menu-items[i].cmd);
+    }
+    function dispatch-menu(cmd:string){
+        root.close-menu();
+        if cmd=="view-chat" {root.conversation-view=0;tab-chat.focus-control();}
+        else if cmd=="view-trail" {root.conversation-view=1;tab-trail.focus-control();}
+        else if cmd=="view-stats" {root.conversation-view=2;tab-stats.focus-control();}
+        else if cmd=="sidebar" {root.sidebar-expanded=!root.sidebar-expanded;}
+        else if cmd=="guide" || cmd=="about" || cmd=="quit" || cmd=="copy-last" {root.shell-command(cmd);}
+        else {root.action(cmd);}
+    }
+    // Report rendered geometry, not the expected track formula.
+    in property <int> qa-s18-home-revision;
+    callback qa-s18-home-cell(int, length, length, length, length, bool);
+    in property <int> qa-s18-center-revision;
+    callback qa-s18-row(RowMeasure);
+    out property <length> qa-s18-header-gap:clear-action.absolute-position.x
+        - (compact-action.absolute-position.x + compact-action.width);
+    public function qa-s18-static-rows()->[RowMeasure] {
+        return [
+            {name:"menu-logo", row-top:menu-strip-row.absolute-position.y,row-height:menu-strip-row.height,
+                item-top:menu-logo.absolute-position.y,item-height:menu-logo.height},
+            {name:"menu-app", row-top:menu-strip-row.absolute-position.y,row-height:menu-strip-row.height,
+                item-top:app-menu.absolute-position.y,item-height:app-menu.height},
+            {name:"menu-system", row-top:menu-strip-row.absolute-position.y,row-height:menu-strip-row.height,
+                item-top:system-menu.absolute-position.y,item-height:system-menu.height},
+            {name:"menu-toggle", row-top:menu-strip-row.absolute-position.y,row-height:menu-strip-row.height,
+                item-top:side-toggle.absolute-position.y,item-height:side-toggle.height},
+            {name:"sidebar-status", row-top:sidebar-status-row.absolute-position.y,row-height:sidebar-status-row.height,
+                item-top:sidebar-status-dot.absolute-position.y,item-height:sidebar-status-dot.height},
+            {name:"tab-chat", row-top:tab-bar.absolute-position.y,row-height:tab-bar.height,
+                item-top:tab-chat.absolute-position.y,item-height:tab-chat.height},
+            {name:"tab-trail", row-top:tab-bar.absolute-position.y,row-height:tab-bar.height,
+                item-top:tab-trail.absolute-position.y,item-height:tab-trail.height},
+            {name:"tab-stats", row-top:tab-bar.absolute-position.y,row-height:tab-bar.height,
+                item-top:tab-stats.absolute-position.y,item-height:tab-stats.height},
+            {name:"composer-modo", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
+                item-top:toolbar-chat.absolute-position.y,item-height:toolbar-chat.height},
+            {name:"composer-web", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
+                item-top:toolbar-off.absolute-position.y,item-height:toolbar-off.height},
+            {name:"composer-esforco", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
+                item-top:toolbar-effort.absolute-position.y,item-height:toolbar-effort.height}
+        ];
+    }
+    out property <int> qa-s18-menu-cursor:root.menu-row;
+    out property <int> qa-s18-menu-selection:root.active-view-item(0) ? 0 : root.active-view-item(1) ? 1 : root.active-view-item(2) ? 2 : -1;
+    out property <bool> qa-s18-about-open:about-modal.visible;
+    out property <length> qa-s18-guide-offset;
+    public function qa-s18-about-box(part:int)->[length] {
+        if part==0 {return [about-card.absolute-position.x,about-card.absolute-position.y,about-card.width,about-card.height];}
+        if part==1 {return [about-logo.absolute-position.x,about-logo.absolute-position.y,about-logo.width,about-logo.height];}
+        if part==2 {return [about-title.absolute-position.x,about-title.absolute-position.y,about-title.width,about-title.height];}
+        if part==3 {return [about-copy.absolute-position.x,about-copy.absolute-position.y,about-copy.width,about-copy.height];}
+        return [about-close.absolute-position.x,about-close.absolute-position.y,about-close.width,about-close.height];
+    }
+    out property <bool> qa-s18-menu-open:root.menu-index>=0;
+    out property <int> qa-shell-menu-level:root.menu-index;
+    out property <bool> qa-app-menu-focused:app-menu.focused;
+    out property <bool> qa-system-menu-focused:system-menu.focused;
+    out property <bool> qa-system-open:system-popup.visible;
+    out property <color> qa-system-surface:system-card.background;
+    out property <bool> qa-system-compact-enabled:compact-action.enabled;
+    out property <bool> qa-system-clear-enabled:clear-action.enabled;
+    out property <bool> qa-system-compact-focused:compact-action.focused;
+    out property <bool> qa-system-clear-focused:clear-action.focused;
+    out property <bool> qa-system-fits:system-card.x>=0px && system-card.x + system-card.width<=root.width
+        && system-card.y>=0px && system-card.y + system-card.height<=root.height
+        && abs(telemetry-dot.absolute-position.y + telemetry-dot.height/2 -
+            telemetry-status-row.absolute-position.y - telemetry-status-row.height/2)<=0.5px;
+    out property <bool> qa-chat-heading-visible:!root.empty-chat;
+    out property <length> qa-s18-sidebar-width:sidebar.width;
+    out property <bool> qa-s18-group-open:root.first-group-open;
+    public function qa-s18-x(target:int)->length {
+        if target==14 {return app-menu.absolute-position.x+app-menu.width/2;}
+        if target==15 {return system-menu.absolute-position.x+system-menu.width/2;}
+        if target==16 {return root.width - 5px;}
+        if target==17 && root.telemetry-open {return compact-action.absolute-position.x+compact-action.width/2;}
+        if target==18 && root.telemetry-open {return clear-action.absolute-position.x+clear-action.width/2;}
+        if target==0 {return tab-chat.absolute-position.x+tab-chat.width/2;}
+        if target==1 {return tab-trail.absolute-position.x+tab-trail.width/2;}
+        if target==2 {return tab-stats.absolute-position.x+tab-stats.width/2;}
+        if target==3 && root.menu-index==4 {return menu-card.absolute-position.x+menu-card.width/2;}
+        if target==4 && root.conversation-view==1 && root.trajectory-groups.length>0 {return tr-list.absolute-position.x+tr-list.width/2;}
+        if target==5 && root.conversation-view==1 {return tr-errors.absolute-position.x+tr-errors.width/2;}
+        if target==6 {return side-toggle.absolute-position.x+side-toggle.width/2;}
+        if target==7 && root.menu-index==4 {return menu-card.absolute-position.x+menu-card.width/2;}
+        if target==8 && root.conversation-view==1 && root.trajectory-page-count>1 {return tr-older.absolute-position.x+tr-older.width/2;}
+        if target==9 && root.conversation-view==1 {return tr-all.absolute-position.x+tr-all.width/2;}
+        if target==10 && root.menu-index==4 {return menu-card.absolute-position.x+menu-card.width/2;}
+        if target==11 && root.menu-index>=0 {return menu-card.absolute-position.x+menu-card.width/2;}
+        if target==12 && about-modal.visible {return about-close.absolute-position.x+about-close.width/2;}
+        if target==13 && root.page==13 {return overview-header.absolute-position.x+30px;}
+        return -1px;
+    }
+    public function qa-s18-y(target:int)->length {
+        if target==14 {return app-menu.absolute-position.y+app-menu.height/2;}
+        if target==15 {return system-menu.absolute-position.y+system-menu.height/2;}
+        if target==16 {return root.height - 5px;}
+        if target==17 && root.telemetry-open {return compact-action.absolute-position.y+compact-action.height/2;}
+        if target==18 && root.telemetry-open {return clear-action.absolute-position.y+clear-action.height/2;}
+        if target==0 {return tab-chat.absolute-position.y+tab-chat.height/2;}
+        if target==1 {return tab-trail.absolute-position.y+tab-trail.height/2;}
+        if target==2 {return tab-stats.absolute-position.y+tab-stats.height/2;}
+        if target==3 && root.menu-index==4 {return menu-list.absolute-position.y+23px+0*34px;}
+        if target==4 && root.conversation-view==1 && root.trajectory-groups.length>0 {return tr-list.absolute-position.y+21px;}
+        if target==5 && root.conversation-view==1 {return tr-errors.absolute-position.y+tr-errors.height/2;}
+        if target==6 {return side-toggle.absolute-position.y+side-toggle.height/2;}
+        if target==7 && root.menu-index==4 {return menu-list.absolute-position.y+23px+2*34px;}
+        if target==8 && root.conversation-view==1 && root.trajectory-page-count>1 {return tr-older.absolute-position.y+tr-older.height/2;}
+        if target==9 && root.conversation-view==1 {return tr-all.absolute-position.y+tr-all.height/2;}
+        if target==10 && root.menu-index==4 {return menu-list.absolute-position.y+23px+3*34px;}
+        if target==11 && root.menu-index>=0 {return menu-list.absolute-position.y+23px;}
+        if target==12 && about-modal.visible {return about-close.absolute-position.y+about-close.height/2;}
+        if target==13 && root.page==13 {return overview-header.absolute-position.y+overview-header.height+50px;}
+        return -1px;
+    }
+     in property <string> ram-summary;
+     in property <string> vram-summary;
+     in property <string> context-used;
+     in property <string> context-percent;
+     in property <string> context-free;
+     private property <string> free-reason:!root.engine-managed ? "Disponível com Basalt gerenciado." :
+        root.busy ? "Aguarde a tarefa atual." : !root.online ? "Basalt desligado." :
+        !root.loaded ? "Nenhum modelo carregado." : root.page!=0 ? "Feche o painel atual." : "";
+    private property <int> history-probe-index:0;
+    private property <length> history-probe-top:
+        root.history-probe-index*(history-probe.row-height+history-list.spacing)
+        +(root.history-probe-index>0 ? history-probe.group-height : 0px)
+        +(root.history-probe-index>0 && root.pins[0] && !root.pins[root.history-probe-index - 1] ? history-probe.group-height : 0px);
+    private property <int> qa-sidebar-revision;
+    callback qa-sidebar-row-sample(int,length,length,length,length,length,length,length,bool);
+    out property <length> qa-sidebar-scroll-y:history-scroll.content-y;
+    out property <length> qa-sidebar-footer-y:sidebar-footer.absolute-position.y;
+    out property <length> qa-sidebar-footer-height:sidebar-footer.height;
+    out property <int> qa-sidebar-popup:root.sidebar-popup;
+    out property <int> qa-sidebar-cursor:root.sidebar-cursor;
+    out property <bool> qa-sidebar-picker-fits:project-select.label-right<=project-select.chevron-left
+        && project-select.chevron-left+project-select.chevron-width<=project-select.width
+        && project-select.chevron-center-y==project-select.height/2;
+    public function qa-sidebar-target(target:int)->[length] {
+        if target==0 {return [project-select.absolute-position.x+12px,project-select.absolute-position.y+14px];}
+        if target==1 {return [sidebar-tools-button.absolute-position.x+14px,sidebar-tools-button.absolute-position.y+13px];}
+        if target==2 {return [history-scroll.absolute-position.x+15px,history-scroll.absolute-position.y+42px];}
+        if target==3 {return [new-conversation.absolute-position.x+20px,new-conversation.absolute-position.y+18px];}
+        if target==4 {return [history-filter.absolute-position.x+20px,history-filter.absolute-position.y+16px];}
+        if target==5 {return [sidebar-popover-card.absolute-position.x+20px,sidebar-popover-card.absolute-position.y+80px];}
+        if target==6 {return [rail-project.absolute-position.x+12px,rail-project.absolute-position.y+14px];}
+        if target==7 {return [rail-tools.absolute-position.x+12px,rail-tools.absolute-position.y+13px];}
+        if target==8 {return [sidebar-backup-button.absolute-position.x+14px,sidebar-backup-button.absolute-position.y+13px];}
+        if target==9 {return [sidebar-perf-button.absolute-position.x+14px,sidebar-perf-button.absolute-position.y+13px];}
+        return [sidebar-quit-button.absolute-position.x+14px,sidebar-quit-button.absolute-position.y+13px];
+    }
+    public function qa-sidebar-measure(index:int) {
+        root.history-probe-index=index;
+        root.qa-sidebar-revision+=1;
+    }
+    out property <length> qa-history-viewport-width:history-scroll.visible-width;
+    out property <string> qa-history-dialog-title:overview-header.text;
+    out property <length> qa-history-menu-center-x:history-list.absolute-position.x+history-probe.menu-center-x;
+    out property <length> qa-history-menu-center-y:history-list.absolute-position.y+root.history-probe-top+history-probe.menu-center-y;
+    out property <bool> qa-history-menu-fits:root.titles.length>0 && history-probe.menu-fits
+        && history-list.width+14px <= history-scroll.visible-width
+        && root.qa-history-menu-center-y >= history-scroll.absolute-position.y
+        && root.qa-history-menu-center-y < history-scroll.absolute-position.y+history-scroll.visible-height;
+    out property <length> qa-sidebar-title-width:history-probe.title-width;
+    out property <length> qa-sidebar-menu-width:history-probe.menu-width;
+    out property <length> qa-sidebar-icon-width:history-probe.icon-width;
+    out property <length> qa-sidebar-row-width:history-probe.width;
+    public function qa-sidebar-menu-fits(index:int) -> bool {
+        if index<0 || index>=root.titles.length { return false; }
+        root.history-probe-index=index;
+        return root.qa-history-menu-fits;
+    }
+    public function qa-open-sidebar-menu(index:int) {
+        if index<0 || index>=root.titles.length { return; }
+        root.history-probe-index=index;
+        history-probe.open-menu();
+    }
+    out property <bool> qa-prompt-centered:root.center-prompt;
+    out property <bool> qa-prompt-focused:edit.has-focus;
+    out property <length> qa-composer-x:composer.absolute-position.x;
+    out property <length> qa-composer-width:composer.width;
+    public function qa-focus-prompt(){edit.focus();}
+    out property <float> qa-vision-opacity:attachment-strip.opacity;
+    out property <color> qa-vision-border:composer.border-color;
+    public function qa-vision-layout-boxes() -> [length] {
+        return [composer.absolute-position.y, composer.height, attachment-strip.absolute-position.y, attachment-strip.height,
+            prompt-scroll.absolute-position.y, prompt-scroll.visible-height, edit.height, edit.preferred-height,
+            toolbar-main.absolute-position.y, prompt-scroll.width, feed.absolute-position.y, feed.height, chat-messages.height - chat-messages.padding-bottom,
+            composer.absolute-position.x, composer.width, prompt-action.absolute-position.x, prompt-action.absolute-position.y, prompt-action.height, prompt-scroll.absolute-position.x];
+    }
+
+    public function qa-center-box(part:int) -> [length] {
+        if part==0 {return [chat-axis.absolute-position.x,chat-axis.absolute-position.y,chat-axis.width,chat-axis.height];}
+        if part==1 {return [composer.absolute-position.x,composer.absolute-position.y,composer.width,composer.height];}
+        if part==2 {return [home-greeting.absolute-position.x,home-greeting.absolute-position.y,home-greeting.width,home-greeting.height];}
+        if part==3 {return [home-actions.absolute-position.x,home-actions.absolute-position.y,home-actions.width,home-actions.height];}
+        return [chat-messages.absolute-position.x,chat-messages.absolute-position.y,chat-messages.width,chat-messages.height];
+    }
+    out property <string> qa-ram-text:ram-label.text;
+    out property <string> qa-vram-text:vram-label.text;
+    out property <string> qa-tokens-text:token-label.text;
+    out property <color> qa-context-ink:token-label.color;
+    out property <color> qa-context-surface:context-pill.background;
+    out property <color> qa-ram-ink:ram-label.color;
+    out property <color> qa-vram-ink:vram-label.color;
+    out property <bool> qa-ram-fit:ram-label.fits && ram-label.x+ram-label.width <= telemetry-row.width+1.5px;
+    out property <bool> qa-vram-fit:vram-label.fits && vram-label.x+vram-label.width <= telemetry-row.width+1.5px;
+    out property <bool> qa-tokens-fit:token-label.fits && context-pill.width <= system-card.width+1.5px;
+    out property <bool> qa-toolbar-valid: toolbar-chat.label-fits && toolbar-agent.label-fits
+        && toolbar-off.label-fits && toolbar-fast.label-fits && toolbar-deep.label-fits && toolbar-effort.label-fits
+        && abs(toolbar-chat.absolute-position.y - toolbar-agent.absolute-position.y)<1.5px
+        && abs(toolbar-chat.absolute-position.y - toolbar-off.absolute-position.y)<1.5px
+        && abs(toolbar-chat.absolute-position.y - toolbar-fast.absolute-position.y)<1.5px
+        && abs(toolbar-chat.absolute-position.y - toolbar-deep.absolute-position.y)<1.5px
+        && abs(toolbar-chat.absolute-position.y - toolbar-effort.absolute-position.y)<1.5px
+        && toolbar-mode.x>= -1.5px && toolbar-mode.x + toolbar-mode.width <= toolbar-web.x
+        && toolbar-web.x + toolbar-web.width <= toolbar-effort-group.x
+        && toolbar-effort-group.x + toolbar-effort-group.width <= toolbar-main.width + 1.5px;
+    public function qa-prompt-action-matches(label:string, enabled:bool, accent:bool) -> bool {
+        return prompt-action.label==label && prompt-action.enabled==enabled && prompt-action.accent==accent;
+    }
+    public function qa-telemetry-fits() -> bool { return root.qa-ram-fit && root.qa-vram-fit && root.qa-tokens-fit; }
+    public function qa-grid-aligned() -> bool {
+        return abs(root.qa-composer-x - chat-axis.absolute-position.x)<=0.5px
+            && abs(root.qa-composer-width - chat-axis.width)<=0.5px
+            && abs(chat-messages.absolute-position.x - chat-axis.absolute-position.x)<=0.5px
+            && abs(chat-messages.width - chat-axis.width)<=0.5px
+            && abs(chat-axis.absolute-position.x + chat-axis.width/2
+                - workbench.absolute-position.x - workbench.width/2)<=0.5px
+            && abs(root.qa-composer-width - min(780px,content-axis.width))<=0.5px;
+    }
+    public function qa-composer-fits() -> bool { return root.qa-toolbar-valid; }
+    in property <[string]> titles;
+    in property <[Turn]> turns;
+    in property <[QuickEntry]> recent-projects;
+    in property <[QuickEntry]> slash-suggestions;
+    in property <[DiffRow]> review-diff;
+    in property <string> conversation-title;
+    in property <bool> checkpoint-review;
+    in property <bool> mcp-review;
+    in property <bool> research-review;
+    in property <bool> task-resume-review;
+    in property <bool> task-command-review;
+    in property <bool> task-present;
+    private property <int> task-focus-probe;
+    private property <int> task-scroll-probe;
+    private property <bool> task-focus-checked;
+    private property <bool> task-scroll-checked;
+    out property <bool> qa-task-focus:root.task-focus-checked && root.task-resumable && root.page==0;
+    out property <bool> qa-task-scroll:root.task-scroll-checked && root.page==13;
+    public function qa-focus-task(){root.task-focus-checked=false;root.task-focus-probe+=1;}
+    public function qa-scroll-task(){root.task-scroll-checked=false;root.task-scroll-probe+=1;}
+    in property <bool> task-resumable;
+    in property <bool> task-research-active;
+    in property <bool> task-research-consolidating;
+    in property <string> task-research-balance;
+    private property <bool> task-research-balance-fit;
+    out property <bool> qa-task-research-balance-fit:root.task-present && root.task-research-balance!="" && root.task-research-balance-fit;
+    in property <bool> task-research-armed;
+    in property <string> task-objective;
+    in property <string> task-phase;
+    in property <string> task-mood;
+    in property <string> task-activity;
+    in property <string> task-budget;
+    in property <string> task-summary;
+    in property <[TextRun]> task-summary-runs;
+    in property <styled-text> task-summary-rich;
+    in property <[TextRun]> overview-detail-runs;
+    in property <styled-text> overview-detail-rich;
+    in property <[ActivityRow]> live-activity;
+    in property <string> live-activity-state;
+    in property <string> live-activity-wait;
+    in property <string> live-activity-summary;
+    private property <bool> activity-present:root.live-activity-state!="" || root.live-activity-summary!="" || root.live-activity.length>0;
+    in property <string> task-elapsed;
+    in property <bool> mcp-launch;
+    in property <string> engine-name:"Basalt (Gerenciado)";
+    in property <bool> engine-ready;
+    in property <bool> engine-managed;
+    in property <bool> engine-onboarding;
+    in property <bool> engine-testing;
+    in property <string> engine-feedback;
+    in property <string> engine-folder;
+    in-out property <int> engine-kind;
+    in-out property <string> engine-endpoint;
+    in-out property <string> engine-model;
+    in property <bool> can-regenerate;
+    private property <string> effort-label:root.effort=="none" ? "Desligado" : root.effort=="low" ? "Baixo" : root.effort=="medium" ? "Médio" : root.effort=="xhigh" ? "Máximo" : "Alto";
+    private property <[CardAction]> quick-actions:[
+        {label:"Abrir projeto",accessible-title:"Abrir projeto no Agente",detail:"Vincule uma pasta.",icon:@image-url("icons/folder-open.svg"),action:"command-project",project-needed:false},
+        {label:"Pesquisar na Web",accessible-title:"Pesquisa aprofundada na Web",detail:"Compare fontes com revisão.",icon:@image-url("icons/globe.svg"),action:"command-web",project-needed:false},
+        {label:"Biblioteca local",accessible-title:"Consultar biblioteca local",detail:"Procure conhecimento (BM25).",icon:@image-url("icons/library.svg"),action:"command-library",project-needed:false},
+        {label:"Iniciar Loop",accessible-title:"Iniciar ciclo autônomo",detail:"Defina meta e verificador.",icon:@image-url("icons/autonomy.svg"),action:"command-loop",project-needed:true}
+    ];
+    in property <int> active:-1;
+    in property <string> status:"Iniciando";
+    // The Rust health projection clears this after the initial app startup.
+    in property <bool> model-starting:true;
+    in property <string> note;
+    in property <string> project;
+    in property <string> sidebar-project-name;
+    in property <string> sidebar-project-hover-path;
+    in property <bool> online;
+    in property <bool> loaded;
+    in property <bool> busy;
+    in property <bool> working;
+    in property <bool> auto-approve;
+    in property <bool> plan;
+    in property <bool> search-review;
+    in property <bool> knowledge-review;
+    in property <bool> solution-review;
+    in property <bool> skill-review;
+    in property <bool> lsp-review;
+    in property <bool> xray-working;
+    in property <[string]> web-urls;
+    in-out property <[bool]> picked;
+    in property <bool> looping;
+    in property <string> cycle;
+    in property <string> snapshot-path;
+    in property <string> backup-dir;
+    in-out property <string> verifier;
+    in-out property <string> cycles:"5";
+    in-out property <bool> research-panel-open:false;
+    in property <bool> research-panel-active:false;
+    in property <[ResearchStep]> research-steps:[];
+    out property <bool> research-panel-compact:workbench.width < 1100px;
+    private property <length> research-panel-width:min(304px,max(0px,workbench.width - 12px));
+    private property <length> dock-reserve:root.research-panel-open && root.page==0 && !root.research-panel-compact ? root.research-panel-width + 12px : 0px;
+    out property <length> qa-research-lane-width:content-axis.width;
+    out property <length> qa-research-pane-width:root.research-panel-open && root.page==0 ? root.research-panel-width : 0px;
+    callback open-research-source(int);
+    changed research-panel-open => { if root.research-panel-open { research-pane.focus-panel(); } }
+    in property <int> internet-level:0;
+    out property <bool> internet:root.internet-level > 0;
+    in property <bool> missing;
+    in-out property <bool> agent;
+    in-out property <string> draft;
+    in property <bool> vision-ready;
+    in property <bool> image-attached;
+    in property <string> image-region;
+    in property <image> image-preview;
+    in property <bool> image-hovering;
+    // Slint already reduces animations when Windows requests it. QA can turn them off for measurement.
+    in property <bool> qa-disable-vision-motion:false;
+    public pure function vision-drop-available() -> bool {return root.page==0 && root.conversation-view==0 && !root.agent && !root.busy && root.vision-ready && !root.image-attached && root.menu-index<0 && !root.telemetry-open && root.sidebar-popup==0;}
+    public function vision-drop-hit(x: float, y: float) -> bool {
+        return root.vision-drop-available() && x*1px>=composer.absolute-position.x && x*1px<composer.absolute-position.x+composer.width && y*1px>=composer.absolute-position.y && y*1px<composer.absolute-position.y+composer.height;
+    }
+    // Keep the visible send state in sync with Rust's Unicode whitespace handling.
+    pure callback prompt-has-text(string) -> bool;
+    private property <bool> can-submit-prompt:!root.busy && root.page==0
+        && ((root.image-attached && root.online && root.vision-ready && !root.agent) || (!root.image-attached && (root.online || root.draft.starts-with("/")) && root.prompt-has-text(root.draft)));
+    in-out property <int> page;
+in-out property <string> profile;
+in-out property <string> effort;
+in-out property <string> memory;
+in property <string> metrics;
+in property <string> count;
+in property <float> ratio;
+in-out property <bool> auto-memo;
+
+    in-out property <string> ctx;
+    in-out property <string> kv;
+    in-out property <string> minutes;
+    in-out property <bool> lazy;
+    in property <string> review;
+    callback action(string);
+    callback open-index(int);
+    callback manage(int);
+    in property <[bool]> pins;
+    in property <string> skill;
+    in property <string> selected-title;
+    in property <string> status-text;
+    in property <string> overview-title;
+    in property <bool> selected-pin;
+    in-out property <string> edited-title;
+    in-out property <string> filter;
+    public function focus-title(){rename-input.focus();rename-input.select-all();}
+    callback copy(int);
+    callback open-local(int);
+    private property <int> qa-s17-focus-target;
+    private property <int> qa-s17-focus-rev;
+    private property <int> qa-s17-scroll-rev;
+    private property <int> qa-s17-measure-rev;
+    out property <int> qa-s17-focused-id;
+    out property <bool> qa-s17-trail-open;
+    out property <length> qa-s17-trail-height;
+    out property <length> qa-s17-trail-y;
+    out property <length> qa-s17-trail-overflow-x;
+    out property <length> qa-s17-heading-x;
+    out property <length> qa-s17-heading-y;
+    out property <int> qa-s17-row-count;
+    out property <length> qa-s17-text-width;
+    out property <length> qa-s17-text-height;
+    out property <length> qa-s17-text-natural;
+    out property <length> qa-s17-text-x;
+    out property <length> qa-s17-text-y;
+    out property <length> qa-s17-composer-bottom:composer.absolute-position.y+composer.height;
+    out property <length> qa-s17-window-height:root.height;
+    out property <length> qa-s17-feed-overflow-x:feed.content-width - feed.visible-width;
+    out property <length> qa-s17-feed-top:feed.absolute-position.y;
+    out property <length> qa-s17-feed-offset:feed.content-y;
+    public function qa-s17-position-copy(){
+        feed.content-y=clamp(feed.content-y+max(48px,root.qa-s17-feed-top+26px-root.qa-s17-copy-y),
+            min(0px,feed.visible-height - feed.content-height),0px);
+    }
+    out property <length> qa-s17-copy-x;
+    out property <length> qa-s17-copy-y;
+    public function qa-s17-focus(id:int) {
+        root.qa-s17-focused-id=0; root.qa-s17-focus-target=id; root.qa-s17-focus-rev+=1;
+    }
+    public function qa-s17-probe() {root.qa-s17-measure-rev+=1;}
+    public function qa-s17-scroll() {root.qa-s17-scroll-rev+=1;}
+    callback open-source(int, int);
+    callback open-recent(int);
+    callback pick-command(int);
+    callback copy-block(int, int);
+    callback restore-turn(int);
+    callback regenerate();
+    callback edit-last();
+    callback draft-changed();
+    changed draft=>{root.draft-changed();}
+    public function down(){ feed.content-y=min(0px,feed.visible-height - feed.content-height); }
+    function submit(){if root.can-submit-prompt {root.action("send");}}
+    init=>{Palette.color-scheme=dark;edit.focus();}
+    shell-focus:=FocusScope {
+        width:root.width; height:root.height;
+        key-pressed(e)=>{
+            if e.text==Key.Escape && root.menu-index>=0 {root.close-menu();return accept;}
+            if e.text==Key.Escape && root.telemetry-open {root.close-telemetry();return accept;}
+            if e.text==Key.Escape && root.page==14 {root.close-about();return accept;}
+            if e.text==Key.Escape && root.page>0 {root.action(root.page==11 ? "engine-skip" : "reject");return accept;}
+            return reject;
+        }
+        menu-strip:=Rectangle {
+            x:0px; y:0px; height:32px; width:root.width; background:Skin.canvas;
+            menu-strip-row:=HorizontalLayout {
+                padding-left:10px; padding-right:10px; spacing:4px;
+                CenterY { width:30px;
+                    side-toggle:=FocusBtn {height:26px; symbol:"\u{e700}";
+                        accessible-label:root.sidebar-expanded ? "Recolher barra lateral" : "Expandir barra lateral";
+                        enabled:root.page==0; hit=>{root.sidebar-expanded=!root.sidebar-expanded;}}
+                }
+                CenterY { width:104px;
+                    app-menu:=FocusBtn {
+                        height:26px; enabled:root.page==0; checkable:true; checked:root.menu-index>=0;
+                        accessible-label:"Menu do Bobo AI";
+                        hit=>{root.open-app-menu();}
+                        HorizontalLayout {
+                            alignment:start; padding-left:5px; spacing:7px;
+                            CenterY {width:19px; menu-logo:=Logo {height:19px;}}
+                            Text {text:"Bobo AI"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
+                            Text {text:"⌄"; font-size:12px; color:Skin.muted; vertical-alignment:center;}
+                        }
+                    }
+                }
+                Rectangle{horizontal-stretch:1;}
+                CenterY { width:32px;
+                    system-menu:=FocusBtn {
+                        height:26px; enabled:root.page==0; checkable:true; checked:root.telemetry-open;
+                        accessible-label:"Telemetria e sistema";
+                        hit=>{root.toggle-telemetry();}
+                        Path {
+                            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                            width:16px; height:16px; viewbox-width:16; viewbox-height:16;
+                            fill:transparent; stroke:root.telemetry-open ? Skin.amber : Skin.muted; stroke-width:1.4px;
+                            commands:"M1 8 L4 8 L6.5 3 L9.5 13 L12 8 L15 8";
+                        }
+                    }
+                }
+            }
+            Rectangle {y:parent.height - 1px; height:1px; width:parent.width; background:root.popover-line;}
+        }
+    HorizontalLayout {
+        x:0px; y:menu-strip.height; width:root.width; height:root.height - menu-strip.height;
+        sidebar:=Rectangle {
+            width:!root.sidebar-expanded ? 50px : root.compact ? 164px : root.width<1180px ? 204px : 232px;
+            background:Skin.sidebar; clip:true;
+            Rectangle{x:parent.width - 1px; width:1px; height:parent.height; background:#292d33;}
+            VerticalLayout {
+                visible:!root.sidebar-expanded; padding:6px; spacing:7px;
+                FocusBtn{height:35px; symbol:"\u{e710}"; primary:true; accent:true; accessible-label:"Nova conversa";
+                    enabled:!root.sidebar-expanded && root.page==0 && !root.busy; hit=>{root.action("new");}}
+                Rectangle{vertical-stretch:1; min-height:0px;}
+                rail-project:=SidebarProjectPicker{project-name:root.sidebar-active-project; icon-only:true;
+                    project-path:root.missing ? "" : root.sidebar-project-hover-path;
+                    checkable:true; checked:root.sidebar-popup==1;
+                    enabled:!root.sidebar-expanded && root.page==0 && !root.busy; hit=>{root.sidebar-show(1);}}
+                rail-tools:=SidebarIcon{tip:"Ferramentas e utilitários"; svg-icon:@image-url("icons/sidebar-tools.svg");
+                    checkable:true; checked:root.sidebar-popup==2;
+                    enabled:!root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
+            }
+            sidebar-flow:=VerticalLayout{visible:root.sidebar-expanded; padding:root.compact ? 8px : 12px; spacing:7px;
+                Caption{text:"Conversas"; height:30px; color:Skin.text; font-size:16px; font-weight:600;}
+                new-conversation:=Btn{label:"Nova conversa";symbol:"\u{e710}";primary:true;accent:true;
+                    enabled:root.sidebar-expanded && root.page==0 && !root.busy;hit=>{root.action("new");}}
+                history-filter:=LineEdit{height:32px; enabled:root.sidebar-expanded && root.page==0;
+                    text<=>root.filter;placeholder-text:"Filtrar conversas";}
+                history-scroll:=ScrollView{min-height:0px;vertical-stretch:1;horizontal-scrollbar-policy:always-off;content-x:0px;
+                    history-list:=VerticalLayout{
+                        x:0px; y:0px; width:max(0px,history-scroll.visible-width - 14px);
+                        spacing:7px;alignment:start;
+                        for title[i] in root.titles: history-row:=HistoryRow {
+                            caption:title; pinned:root.pins[i]; selected:i==root.active;
+                            group-start:i==0 || root.pins[i]!=root.pins[i - 1];
+                            enabled:root.sidebar-expanded && root.page==0 && !root.busy;
+                            activate=>{root.open-index(i);}
+                            options=>{root.manage(i);}
+                            property <int> measure:root.qa-sidebar-revision;
+                            changed measure=>{
+                                if i==root.history-probe-index {
+                                    root.qa-sidebar-row-sample(i,self.absolute-position.x,self.absolute-position.y,self.width,
+                                        self.height,self.title-center-x,self.menu-center-x,self.menu-center-y,self.menu-fits);
+                                }
+                            }
+                        }
+                        if root.filter!="" && root.titles.length==0: Caption{text:"Nenhuma conversa";height:32px;horizontal-alignment:center;}
+                    }
+                }
+                sidebar-footer:=Rectangle {
+                    height:65px;
+                    Rectangle{height:1px;background:Skin.line;}
+                    VerticalLayout {
+                        padding-top:6px; spacing:4px;
+                        project-select:=SidebarProjectPicker{
+                            project-name:root.sidebar-active-project; project-path:root.missing ? "" : root.sidebar-project-hover-path;
+                            checkable:true; checked:root.sidebar-popup==1;
+                            enabled:root.sidebar-expanded && root.page==0 && !root.busy; hit=>{root.sidebar-show(1);}
+                        }
+                        sidebar-status-row:=HorizontalLayout {height:26px; spacing:3px;
+                            sidebar-backup-button:=SidebarIcon{width:28px; tip:"Backup"; svg-icon:@image-url("icons/sidebar-backup.svg");
+                                enabled:root.sidebar-expanded && root.page==0 && !root.busy && !root.missing;hit=>{root.action("backup");}}
+                            sidebar-perf-button:=SidebarIcon{width:28px; tip:"Desempenho"; svg-icon:@image-url("icons/sidebar-performance.svg");
+                                enabled:root.sidebar-expanded && root.page==0 && !root.busy && !root.missing;hit=>{root.action("perf");}}
+                            sidebar-tools-button:=SidebarIcon{width:28px;tip:"Ferramentas";svg-icon:@image-url("icons/sidebar-tools.svg");
+                                checkable:true; checked:root.sidebar-popup==2;
+                                enabled:root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
+                            sidebar-quit-button:=SidebarIcon{width:28px;tip:"Sair";svg-icon:@image-url("icons/sidebar-exit.svg");
+                                enabled:root.sidebar-expanded && root.page==0 && !root.busy;hit=>{root.shell-command("quit");}}
+                            Rectangle{horizontal-stretch:1;min-width:0px;}
+                            Rectangle {
+                                width:14px; accessible-role:text; accessible-label:root.status;
+                                Tooltip {SidebarHint{label:root.status;}}
+                                sidebar-status-dot:=Rectangle {
+                                    x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+                                    width:7px;height:7px;border-radius:4px;background:root.loaded ? #84cfa9 : root.online ? Skin.amber : Skin.muted;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            history-probe:=HistoryRow {
+                x:0px;y:0px;visible:false;width:history-list.width;
+                caption:root.titles.length>root.history-probe-index ? root.titles[root.history-probe-index] : "";
+                pinned:root.pins.length>root.history-probe-index ? root.pins[root.history-probe-index] : false;
+                selected:root.history-probe-index==root.active;
+                group-start:root.history-probe-index==0 || root.pins[root.history-probe-index]!=root.pins[root.history-probe-index - 1];
+                enabled:root.page==0 && !root.busy && root.titles.length>root.history-probe-index;
+                options=>{root.manage(root.history-probe-index);}
+            }
+        }
+        workbench:=Rectangle {horizontal-stretch:1; min-width:0px;
+            content-axis:=Rectangle {
+                x:(parent.width - root.dock-reserve - self.width)/2; y:0px;
+                width:min(928px,max(0px,parent.width - root.dock-reserve - (root.compact ? 24px : root.width<1180px ? 40px : 64px))); height:parent.height;
+                VerticalLayout {padding-top:root.compact ? 5px : 12px; padding-bottom:root.compact ? 5px : 10px; spacing:root.compact ? 3px : 6px;
+                    if !root.empty-chat: Text {
+                        height:root.compact ? 26px : 31px;
+                        text:root.conversation-title!="" ? root.conversation-title : "Nova conversa";
+                        min-width:0px; color:Skin.text; font-size:root.compact ? 18px : 22px;
+                        font-weight:650; overflow:elide; vertical-alignment:center;
+                    }
+                    tab-bar:=HorizontalLayout {
+                        height:30px; spacing:4px;
+                        CenterY { width:62px;
+                            tab-chat:=FocusBtn {height:28px; label:"Chat"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==0;
+                                enabled:root.page==0; accessible-label:"Aba Chat"; hit=>{root.conversation-view=0;}}
+                        }
+                        CenterY { width:88px;
+                            tab-trail:=FocusBtn {height:28px; label:"Trajetória"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==1;
+                                enabled:root.page==0; accessible-label:"Aba Trajetória"; hit=>{root.conversation-view=1;}}
+                        }
+                        CenterY { width:100px;
+                            tab-stats:=FocusBtn {height:28px; label:"Estatísticas"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==2;
+                                enabled:root.page==0; accessible-label:"Aba Estatísticas"; hit=>{root.conversation-view=2;}}
+                        }
+                        Rectangle{horizontal-stretch:1;min-width:0px;}
+                        CenterY {width:82px;
+                            research-toggle:=FocusBtn{height:28px; label:"Pesquisa"; label-size:12px; side-pad:4px;checkable:true;
+                                checked:root.research-panel-open;enabled:root.page==0;
+                                accessible-label:root.research-panel-open ? "Recolher painel de pesquisa" : "Abrir painel de pesquisa";
+                                hit=>{root.action("research-panel-toggle");}}
+                        }
+                    }
+                    Rectangle{height:1px;background:Skin.line;}
+                    body-area:=Rectangle {vertical-stretch:1; min-height:0px;
+                        chat-axis:=Rectangle {
+                            x:(parent.width - self.width)/2; y:0px;
+                            width:min(780px,parent.width); height:parent.height;
+                            VerticalLayout {spacing:root.compact ? 3px : root.center-prompt ? 6px : 4px;
+                    if root.conversation-view==0 && root.task-present: Rectangle {
+                        height:((root.task-research-active || root.task-research-balance!="") ? 125px : 108px)+(root.task-summary-runs.length>0 ? 24px : 0px);
+                        background:Skin.panel;
+                        border-width:root.task-mood=="failure" ? 1px : 0px;
+                        border-color:#e4738640;
+                        border-radius:11px;
+                        VerticalLayout {
+                            padding:8px;spacing:3px;
+                            task-heading:=HorizontalLayout {
+                                property <int> center-rev:root.qa-s18-center-revision;
+                                changed center-rev => { root.qa-s18-row({name:"task-status",row-top:self.absolute-position.y,row-height:self.height,
+                                    item-top:task-dot.absolute-position.y,item-height:task-dot.height}); }
+                                height:22px; spacing:6px;
+                                CenterY { width:8px;
+                                    task-dot:=Rectangle {
+                                        height:8px; border-radius:4px;
+                                        background:root.task-mood=="failure" ? #ff8899 : root.task-mood=="complete" ? #8cddb8 : root.task-mood=="paused" ? #ffce96 : #ff986d;
+                                    }
+                                }
+                                Caption{text:root.task-phase; color:root.task-mood=="failure" ? Skin.danger-text : Skin.text; font-size:12px; font-weight:700; horizontal-stretch:1;min-width:0px;}
+                                Caption{text:root.task-elapsed; font-family:"Consolas"; font-size:12px; color:Skin.body;}
+                                if root.task-resumable: FocusBtn{
+                                    width:122px; height:22px; primary:true; side-pad:4px; label-size:12px;
+                                    label:"Retomar tarefa"; enabled:root.page==0 && !root.busy;
+                                    property <int> probe:root.task-focus-probe;
+                                    changed probe=>{self.focus-control();root.task-focus-checked=self.focused;}
+                                    changed focused=>{root.task-focus-checked=self.focused;}
+                                    hit=>{root.action("task-resume");}
+                                }
+                                FocusBtn {
+                                    width:82px; height:22px; side-pad:4px; label-size:11px; selected:true;
+                                    label:"Atividade"; accessible-label:"Revisar atividade, artefatos e fontes da tarefa";
+                                    enabled:root.page==0 && !root.busy; hit=>{root.action("task-details");}
+                                }
+                            }
+                            Caption{text:root.task-objective; font-size:12px; color:Skin.body; height:15px;}
+                            Caption{text:root.task-activity; font-size:11px; color:Skin.muted; height:14px;}
+                            Caption{text:root.task-budget; font-size:11px; color:#c7cbd8; height:14px;}
+                            if root.task-summary-runs.length==0: Caption{text:root.task-summary; font-size:11px; color:#d3dcef; height:14px;}
+                            if root.task-summary-runs.length>0: MixedLocalText{
+                                plain:root.task-summary; rich:root.task-summary-rich; runs:root.task-summary-runs;
+                                font-size:11px; foreground:#d3dcef; max-lines:3;
+                                enabled:root.page==0; focus-id:root.qa-s17-focus-target; focus-rev:root.qa-s17-focus-rev;
+                                reveal(id)=>{root.open-local(id);}
+                                focused-id(id)=>{root.qa-s17-focused-id=id;}
+                            }
+                            if root.task-research-active || root.task-research-balance!="": FullNumber{
+                                text:root.task-research-balance!="" ? root.task-research-balance :
+                                    "Pesquisa pública autorizada neste turno · somente busca/leitura";
+                                color:root.task-research-consolidating ? #ffcf9f : #a2dfc1;
+                                font-size:11px; height:15px; min-width:0px;
+                                changed fits=>{root.task-research-balance-fit=self.fits;}
+                            }
+                        }
+                    }
+                    if root.conversation-view==0 && root.activity-present: ActivityPanel{
+                        rows:root.live-activity; phase:root.live-activity-state;
+                        waiting:root.live-activity-wait; summary:root.live-activity-summary;
+                        active:root.working && root.live-activity-state!="";
+                        compact:root.height<650px; enabled:root.page==0;
+                        focus-id:root.qa-s17-focus-target; focus-rev:root.qa-s17-focus-rev;
+                        scroll-rev:root.qa-s17-scroll-rev; measure-rev:root.qa-s17-measure-rev;
+                        reveal(id)=>{root.open-local(id);}
+                        focused-id(id)=>{root.qa-s17-focused-id=id;}
+                        measured(expanded,h,y,overflow,count,hx,hy)=>{
+                            root.qa-s17-trail-open=expanded;root.qa-s17-trail-height=h;
+                            root.qa-s17-trail-y=y;root.qa-s17-trail-overflow-x=overflow;
+                            root.qa-s17-row-count=count;root.qa-s17-heading-x=hx;root.qa-s17-heading-y=hy;
+                        }
+                    }
+                    content-stage:=Rectangle {
+                        min-height:0px; max-height:root.center-prompt ? 0px : chat-axis.height;
+                        vertical-stretch:root.center-prompt ? 0 : 1; visible:!root.center-prompt;
+                    feed:=ScrollView{x:0px;y:0px;width:parent.width+12px;height:parent.height;horizontal-scrollbar-policy:always-off;content-x:0px;visible:root.conversation-view==0 && root.turns.length>0;
+                        chat-messages:=VerticalLayout{x:0px;y:0px;width:chat-axis.width;alignment:start;spacing:14px;padding-top:8px;padding-bottom:8px;
+                            for msg[i] in root.turns: Rectangle{background:msg.mine ? Skin.panel : transparent; border-radius:10px;
+                                VerticalLayout{padding:root.compact ? 10px : 16px; spacing:8px;
+                                    HorizontalLayout{height:26px;
+                                        Text{vertical-alignment:center;text:msg.author;color:msg.mine ? Skin.muted : Skin.text;font-weight:600;font-size:13px;}
+                                        if msg.timestamp!="": Caption{text:"  •  "+msg.timestamp;font-size:12px;}
+                                        Rectangle{horizontal-stretch:1;}
+                                        Btn{
+                                            width:92px;height:26px;label:"Copiar";hit=>{root.copy(i);}
+                                            property <int> probe:i==root.turns.length - 1 ? root.qa-s17-measure-rev : 0;
+                                            changed probe=>{
+                                                if probe>0 {
+                                                    root.qa-s17-copy-x=self.absolute-position.x+self.width/2;
+                                                    root.qa-s17-copy-y=self.absolute-position.y+self.height/2;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !msg.mine && msg.reasoning!="": thinking:=VerticalLayout {
+                                        property <bool> expanded:false;
+                                        spacing:5px;
+                                        FocusBtn {
+                                            height:27px; left:true; label-size:12px; selected:true; enabled:root.page==0;
+                                            label:(thinking.expanded ? "▾ " : "▸ ")+(msg.reasoning-label!="" ? msg.reasoning-label : "Raciocínio do modelo");
+                                            accessible-label:thinking.expanded ? "Recolher raciocínio do modelo" : "Expandir raciocínio do modelo";
+                                            hit=>{thinking.expanded=!thinking.expanded;}
+                                        }
+                                        if thinking.expanded: Rectangle {
+                                            background:Skin.panel;border-radius:8px;
+                                            VerticalLayout {
+                                                padding:9px;
+                                                Text{text:msg.reasoning;color:#c4c7d0;font-size:13px;wrap:char-wrap;vertical-alignment:top;}
+                                            }
+                                        }
+                                    }
+                                    if msg.blocks.length==0: Text{text:msg.body;wrap:word-wrap;color:#e9ebef;font-size:15px;overflow:clip;}
+                                    for block[k] in msg.blocks: VerticalLayout {
+                                        if block.code: CodeCard {
+                                            language:block.language; body:block.text; enabled:root.page==0;
+                                            copy-code=>{root.copy-block(i,k);}
+                                        }
+                                        if !block.code && (msg.mine || block.runs.length==0): Text{
+                                            text:block.text;wrap:word-wrap;min-width:0px;color:#e9ebef;font-size:15px;overflow:clip;
+                                        }
+                                        if !block.code && !msg.mine && block.runs.length>0: MixedLocalText{
+                                            plain:block.text;rich:block.rich;runs:block.runs;
+                                            enabled:root.page==0;focus-id:root.qa-s17-focus-target;focus-rev:root.qa-s17-focus-rev;
+                                            measure-rev:i==root.turns.length - 1 && k==0 ? root.qa-s17-measure-rev : 0;
+                                            reveal(id)=>{root.open-local(id);}
+                                            focused-id(id)=>{root.qa-s17-focused-id=id;}
+                                            geometry(w,h,natural,x,y)=>{
+                                                root.qa-s17-text-width=w;root.qa-s17-text-height=h;
+                                                root.qa-s17-text-natural=natural;root.qa-s17-text-x=x;root.qa-s17-text-y=y;
+                                            }
+                                        }
+                                    }
+                                    if !msg.mine && msg.activity-summary!="": ActivityPanel{
+                                        rows:msg.activity; summary:msg.activity-summary; compact:root.height<650px;
+                                        enabled:root.page==0; focus-id:root.qa-s17-focus-target;focus-rev:root.qa-s17-focus-rev;
+                                        scroll-rev:i==root.turns.length - 1 ? root.qa-s17-scroll-rev : 0;
+                                        measure-rev:i==root.turns.length - 1 ? root.qa-s17-measure-rev : 0;
+                                        reveal(id)=>{root.open-local(id);}
+                                        focused-id(id)=>{root.qa-s17-focused-id=id;}
+                                        measured(expanded,h,y,overflow,count,hx,hy)=>{
+                                            if !root.activity-present {
+                                                root.qa-s17-trail-open=expanded;root.qa-s17-trail-height=h;
+                                                root.qa-s17-trail-y=y;root.qa-s17-trail-overflow-x=overflow;
+                                                root.qa-s17-row-count=count;root.qa-s17-heading-x=hx;root.qa-s17-heading-y=hy;
+                                            }
+                                        }
+                                    }
+                                    if !msg.mine && msg.metrics!="": Caption{text:msg.metrics;height:17px;color:Skin.muted;}
+                                    if !msg.mine && msg.can-restore: FocusBtn{
+                                        height:27px; left:true; label-size:12px; selected:true;
+                                        label:"Voltar ao início deste turno"; enabled:root.page==0 && !root.busy;
+                                        hit=>{root.restore-turn(i);}
+                                    }
+                                    if !msg.mine && !root.agent && root.can-regenerate && i==root.turns.length - 1: HorizontalLayout {
+                                        height:27px;spacing:6px;alignment:start;
+                                        FocusBtn{width:100px;height:27px;selected:true;label-size:12px;label:"Regenerar";
+                                            enabled:root.page==0 && !root.busy;hit=>{root.regenerate();}}
+                                        FocusBtn{width:145px;height:27px;selected:true;label-size:12px;label:"Editar mensagem";accessible-label:"Editar última mensagem";
+                                            enabled:root.page==0 && !root.busy;hit=>{root.edit-last();edit.focus();}}
+                                    }
+                                    if !msg.mine && msg.sources.length > 0: sources-panel:=VerticalLayout {
+                                        property <bool> expanded: msg.sources.length <= 3;
+                                        padding-top:5px; spacing:3px;
+                                        Rectangle{height:1px;}
+                                        FocusBtn{
+                                            height:28px;left:true;selected:true;enabled:root.page==0;
+                                            label:sources-panel.expanded ? "▾  Fontes consultadas" : "▸  Fontes consultadas";
+                                            accessible-label:sources-panel.expanded ? "Recolher fontes consultadas" : "Expandir fontes consultadas";
+                                            hit=>{sources-panel.expanded=!sources-panel.expanded;}
+                                        }
+                                        if sources-panel.expanded: VerticalLayout {
+                                            spacing:3px;
+                                            for source[j] in msg.sources: source-line:=HorizontalLayout {
+                                                property <int> center-rev:root.qa-s18-center-revision;
+                                                changed center-rev => { root.qa-s18-row({name:"source-pill",row-top:self.absolute-position.y,row-height:self.height,
+                                                    item-top:source-pill.absolute-position.y,item-height:source-pill.height}); }
+                                                height:28px; spacing:6px;
+                                                CenterY { width:83px;
+                                                    source-pill:=Rectangle {
+                                                        height:23px; border-radius:6px;
+                                                        background:source.label=="oficial" ? #253b35 : Skin.raised;
+                                                        Caption {
+                                                            text:source.label=="repositorio" ? "repositório" : source.label;
+                                                            width:parent.width; height:parent.height; horizontal-alignment:center; color:source.label=="oficial" ? #a4ecc8 : #d6dce8;
+                                                        }
+                                                    }
+                                                }
+                                                FocusBtn {
+                                                    height:28px; min-width:0px; left:true; enabled:!root.busy && root.page==0;
+                                                    label:source.title!="" ? source.title : source.domain;
+                                                    accessible-label:"Abrir fonte "+source.label+": "+self.label+" em "+source.domain+(source.from-cache ? " (cache)" : "");
+                                                    hit=>{root.open-source(i,j);}
+                                                }
+                                                Caption {width:112px; text:source.domain;}
+                                                if source.from-cache: Caption {width:45px; text:"(cache)";}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    trajectory-stage:=VerticalLayout {
+                        visible:root.conversation-view==1; x:0px; y:0px; width:parent.width; height:parent.height; spacing:6px;
+                        HorizontalLayout {height:26px; spacing:6px;
+                            Text{text:"Trajetória"; font-size:18px; font-weight:650; color:Skin.text; vertical-alignment:center; horizontal-stretch:1;}
+                            if root.trajectory-page-count>1: Caption{text:"Página "+(root.trajectory-page+1)+" de "+root.trajectory-page-count; min-width:75px; horizontal-alignment:right;}
+                            tr-newer:=FocusBtn{visible:root.trajectory-page-count>1;width:90px; height:26px; label:"Mais recentes"; label-size:11px; side-pad:4px;
+                                enabled:root.page==0 && root.trajectory-page>0; hit=>{root.trajectory-page = root.trajectory-page - 1;tr-scroll.content-y=0px;}}
+                            tr-older:=FocusBtn{visible:root.trajectory-page-count>1;width:80px; height:26px; label:"Mais antigos"; label-size:11px; side-pad:4px;
+                                enabled:root.page==0 && root.trajectory-page+1<root.trajectory-page-count; hit=>{root.trajectory-page+=1;tr-scroll.content-y=0px;}}
+                        }
+                        HorizontalLayout {height:26px; spacing:5px;
+                            tr-all:=FocusBtn{width:50px; height:26px; label:"Tudo"; label-size:12px; side-pad:4px;
+                                checkable:true; checked:root.trajectory-filter==0; enabled:root.page==0; accessible-label:"Filtrar: Tudo";
+                                hit=>{root.trajectory-filter=0;tr-scroll.content-y=0px;}}
+                            tr-files:=FocusBtn{width:76px; height:26px; label:"Arquivos"; label-size:12px; side-pad:4px;
+                                checkable:true; checked:root.trajectory-filter==1; enabled:root.page==0; accessible-label:"Filtrar: Arquivos";
+                                hit=>{root.trajectory-filter=1;tr-scroll.content-y=0px;}}
+                            tr-commands:=FocusBtn{width:88px; height:26px; label:"Comandos"; label-size:12px; side-pad:4px;
+                                checkable:true; checked:root.trajectory-filter==2; enabled:root.page==0; accessible-label:"Filtrar: Comandos";
+                                hit=>{root.trajectory-filter=2;tr-scroll.content-y=0px;}}
+                            tr-search:=FocusBtn{width:78px; height:26px; label:"Pesquisa"; label-size:12px; side-pad:4px;
+                                checkable:true; checked:root.trajectory-filter==3; enabled:root.page==0; accessible-label:"Filtrar: Pesquisa";
+                                hit=>{root.trajectory-filter=3;tr-scroll.content-y=0px;}}
+                            tr-errors:=FocusBtn{width:54px; height:26px; label:"Erros"; label-size:12px; side-pad:4px;
+                                checkable:true; checked:root.trajectory-filter==4; enabled:root.page==0; accessible-label:"Filtrar: Erros";
+                                hit=>{root.trajectory-filter=4;tr-scroll.content-y=0px;}}
+                            Rectangle{horizontal-stretch:1;}
+                        }
+                        tr-scroll:=ScrollView {min-height:0px; vertical-stretch:1; content-x:0px; horizontal-scrollbar-policy:always-off;
+                            tr-list:=VerticalLayout {
+                                x:0px; y:0px; width:max(0px,tr-scroll.visible-width - 12px); alignment:start; spacing:6px;
+                                if root.trajectory-groups.length==0: Text {
+                                    text:root.trajectory-filter==0 ? "Nenhuma atividade registrada nesta conversa." : "Nenhuma atividade corresponde a este filtro.";
+                                    min-width:0px; wrap:word-wrap; color:Skin.muted; font-size:13px;
+                                }
+                                for group[g] in root.trajectory-groups: group-box:=Rectangle {
+                                    property <bool> local-open:false;
+                                    property <string> identity:group.title+" | "+group.subtitle+" | "+root.trajectory-page+" | "+root.trajectory-filter;
+                                    changed identity=>{self.local-open=false;}
+                                    property <bool> expanded:g==0 ? root.first-group-open : self.local-open;
+                                    background:Skin.panel; border-radius:8px;
+                                    VerticalLayout {padding:6px; spacing:2px;
+                                        FocusBtn {
+                                            height:32px; label:(group-box.expanded ? "▾  " : "▸  ")+group.title; left:true; label-size:13px; side-pad:6px;
+                                            enabled:root.page==0; accessible-label:group.title; accessible-description:group.subtitle; checkable:true; checked:group-box.expanded;
+                                            hit=>{if g==0 {root.first-group-open=!root.first-group-open;} else {group-box.local-open=!group-box.local-open;}}
+                                        }
+                                        if group.subtitle!="": Caption{text:group.subtitle; font-size:11px; color:Skin.muted; height:16px;}
+                                        if group-box.expanded: VerticalLayout {padding:5px; spacing:4px;
+                                            if group.rows.length==0: Text {text:root.trajectory-filter==0 ? "Sem trilha registrada neste turno." : "Nenhuma atividade deste turno corresponde ao filtro."; color:Skin.muted; font-size:12px; wrap:word-wrap;}
+                                            for activity-item in group.rows: ActivityLine {
+                                                 entry:activity-item; enabled:root.page==0; reveal(id)=>{root.open-local(id);}
+                                                 center-revision:root.qa-s18-center-revision;
+                                                 row-measured(row)=>{if root.conversation-view==1 {root.qa-s18-row(row);}}
+                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    stats-stage:=ScrollView {visible:root.conversation-view==2; x:0px; y:0px; width:parent.width; height:parent.height;
+                        horizontal-scrollbar-policy:always-off; content-x:0px;
+                        VerticalLayout {x:0px; y:0px; width:max(0px,stats-stage.visible-width - 12px); spacing:6px; alignment:start;
+                            Text{text:"Estatísticas"; font-size:18px; font-weight:650; color:Skin.text; height:28px;}
+                            Caption{text:"Medições registradas na conversa. O sinal ~ indica uma estimativa."; height:24px;}
+                            if root.stat-metrics.length==0: Caption{text:"Ainda não há medições para esta conversa."; height:40px;}
+                            for metric in root.stat-metrics: Rectangle {background:Skin.panel; border-radius:8px;
+                                HorizontalLayout {padding-left:13px; padding-right:13px; padding-top:8px; padding-bottom:8px; spacing:10px;
+                                    VerticalLayout {min-width:0px; horizontal-stretch:1; spacing:2px; alignment:center;
+                                        Text{text:metric.label; font-size:14px; font-weight:550; color:Skin.body; wrap:word-wrap;}
+                                        if metric.detail!="": Text{text:metric.detail; font-size:11px; color:Skin.muted; wrap:word-wrap;}
+                                    }
+                                    Text{text:metric.value; font-size:19px; font-weight:650; color:Skin.text; vertical-alignment:center;}
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {min-height:0px;max-height:root.center-prompt ? chat-axis.height : 0px;vertical-stretch:root.center-prompt ? 1 : 0;}
+                home-greeting:=Text {
+                    visible:root.center-prompt;
+                    height:root.center-prompt ? (root.compact ? 37px : 47px) : 0px;
+                    text:"Como posso ajudar?";
+                    color:Skin.text; font-size:root.compact ? 25px : 31px;
+                    font-weight:650; horizontal-alignment:center; vertical-alignment:center;
+                    accessible-role:text; accessible-label:self.text;
+                }
+                if root.note!="": Text{
+                    text:root.note;color:#ffba9b;font-size:13px;wrap:word-wrap;
+                    max-height:42px;overflow:elide;
+                }
+                if root.agent && root.looping && root.snapshot-path!="": Caption{
+                    text:"Backup · "+root.snapshot-path;height:17px;
+                }
+                if root.page==0 && !root.busy && root.draft.starts-with("/") && root.slash-suggestions.length>0:
+                    Rectangle {
+                        height:min(112px, 30px + root.slash-suggestions.length*27px);
+                        background:#222128; border-color:#684d42; border-width:1px; border-radius:10px;
+                        VerticalLayout {
+                            padding:6px; spacing:2px;
+                            Caption{text:"COMANDOS E HABILIDADES"; color:#ffab87; font-size:10px; font-weight:700; height:16px;}
+                            ScrollView {
+                                min-height:0px; vertical-stretch:1; horizontal-scrollbar-policy:always-off; content-y:0px;
+                                VerticalLayout {
+                                    x:0px;y:0px;width:parent.width - 10px;spacing:2px;alignment:start;
+                                    for entry[j] in root.slash-suggestions: QuickRow {
+                                        height:25px; label:entry.label+(entry.detail!="" ? "   ·   "+entry.detail : "");
+                                        detail:entry.detail; accessible-label:entry.label;
+                                        hit=>{root.pick-command(j);edit.focus();}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                 composer:=Rectangle{
+                      private property <length> inset:root.compact ? 8px : 12px;
+                      private property <length> attachment-height:root.compact ? (root.center-prompt ? 64px : 58px) : 80px;
+                      private property <length> attachment-gap:root.image-attached ? self.attachment-height+6px : 0px;
+                      private property <bool> action-below:root.image-attached && self.width<660px;
+                      private property <length> action-gap:self.action-below ? 35px : 0px;
+                      height:(root.compact ? 98px : 116px)+(root.agent ? 28px : 0px)+(root.agent && root.looping ? 31px : 0px)+self.attachment-gap+self.action-gap;
+                      background:Skin.composer; border-width:1px;
+                      border-color:root.image-hovering && root.vision-drop-available() ? #edb67e : (edit.has-focus ? #b48759 : Skin.line); border-radius:12px;
+                      animate border-color { duration:root.qa-disable-vision-motion ? 0ms : 150ms; easing:ease-out; }
+                      attachment-strip:=HorizontalLayout{
+                          x:composer.inset; y:composer.inset; width:composer.width - 2*composer.inset;
+                          height:root.image-attached ? composer.attachment-height : 0px; visible:root.image-attached && !root.agent; spacing:8px;
+                          opacity:root.image-attached ? 1.0 : 0.0;
+                          animate opacity { duration:root.qa-disable-vision-motion ? 0ms : 140ms; easing:ease-out; }
+                          Rectangle{
+                              width:root.compact ? 86px : 106px; background:Skin.panel; border-radius:7px; clip:true;
+                              Image{width:parent.width - 6px;height:parent.height - 6px;x:3px;y:3px;source:root.image-preview;image-fit:contain;}
+                          }
+                          Caption{width:75px;text:"Imagem local";font-size:11px;}
+                          Rectangle{
+                              width:116px;
+                              FocusBtn{
+                                  width:parent.width;height:26px;y:(parent.height - self.height)/2;label:"Área: "+root.image-region;label-size:11px;side-pad:4px;
+                                  accessible-label:"Escolher área da imagem. Atual: "+root.image-region;
+                                  enabled:root.page==0 && !root.busy;hit=>{root.action("image-region");edit.focus();}
+                              }
+                          }
+                          Rectangle{
+                              width:74px;
+                              FocusBtn{
+                                  width:parent.width;height:26px;y:(parent.height - self.height)/2;label:"Remover";label-size:11px;side-pad:4px;
+                                  accessible-label:"Remover imagem anexada";
+                                  enabled:root.page==0 && !root.busy;hit=>{root.action("attach-image");edit.focus();}
+                              }
+                          }
+                          Rectangle{horizontal-stretch:1;min-width:0px;}
+                      }
+                      VerticalLayout{
+                          y:composer.attachment-gap; width:composer.width; height:composer.height - self.y - composer.action-gap;
+                          padding:composer.inset; spacing:6px;
+                          // The short action buttons must not cap the editor's cross-axis height.
+                          prompt-line:=Rectangle {
+                              private property <length> image-button-w:root.compact ? 68px : 80px;
+                              height:(root.compact ? 49px : 59px)-(root.agent ? 2px : 0px)-(root.agent && root.looping ? 2px : 0px);
+                              Rectangle{
+                                  x:0px;y:0px;height:parent.height;
+                                  width:parent.width - (root.image-attached ? 0px : (root.agent ? 85px : 94px + prompt-line.image-button-w));
+                                  clip:true;
+                                  if root.draft=="": Text{
+                                      x:3px;y:3px;
+                                      text:root.image-hovering && root.vision-drop-available() ? "Solte a imagem aqui para anexar." : root.image-attached ? "Imagem anexada. O que você quer saber sobre ela?" : root.agent && root.looping ? "Objetivo do Loop. Digite / para comandos." :
+                                           root.agent ? "Descreva a tarefa do agente. Digite / para comandos." : root.vision-ready ? "Escreva uma mensagem ou solte uma imagem aqui." : "Escreva uma mensagem. Use / para ver os comandos.";
+                                      color:Skin.muted;font-size:14px; overflow:elide;
+                                  }
+                                  prompt-scroll:=ScrollView{
+                                      x:0px; y:0px; width:parent.width; height:prompt-line.height;
+                                      horizontal-scrollbar-policy:always-off;
+                                      content-width:self.visible-width; content-height:edit.height;
+                                      edit:=TextInput{
+                                          x:0px;y:0px;width:prompt-scroll.visible-width;height:max(prompt-scroll.visible-height,self.preferred-height);
+                                          text<=>root.draft;color:#f8f8fb;wrap:word-wrap;font-size:15px;
+                                          single-line:false;selection-background-color:#365b84;vertical-alignment:top;
+                                          key-pressed(e)=>{
+                                              if e.text==Key.Return && !e.modifiers.shift {root.submit();return accept;}
+                                              return reject;
+                                          }
+                                      }
+                                  }
+                              }
+                              if !root.agent && !root.image-attached: FocusBtn{
+                                  width:prompt-line.image-button-w; height:30px; y:0px;x:prompt-line.width - self.width - 85px;
+                                  label:"Imagem"; label-size:12px; side-pad:4px;
+                                  accessible-label:"Anexar imagem PNG ou JPEG";
+                                  enabled:root.page==0 && !root.busy;
+                                  hit=>{root.action("attach-image");edit.focus();}
+                              }
+                          }
+                          if root.agent && root.looping: HorizontalLayout{
+                              height:27px;spacing:5px;
+                              LineEdit{enabled:root.page==0 && !root.busy;text<=>root.verifier;placeholder-text:"Verificador opcional · cargo test";}
+                              Caption{text:"Ciclos";width:32px;}
+                              LineEdit{enabled:root.page==0 && !root.busy;width:49px;input-type:number;text<=>root.cycles;}
+                          }
+                          toolbar-main:=HorizontalLayout {
+                              height:27px; spacing:9px;
+                              toolbar-mode:=HorizontalLayout {width:139px; spacing:4px;
+                                  Caption{width:29px;text:"Modo";font-size:11px;horizontal-alignment:center;}
+                                  toolbar-chat:=ComposerPill{width:45px;height:27px;label:"Chat";side-pad:6px;label-size:12px;
+                                      checkable:true;checked:!root.agent;enabled:root.page==0 && !root.busy;
+                                      hit=>{root.action("chat-mode");edit.focus();}}
+                                  toolbar-agent:=ComposerPill{width:57px;height:27px;label:"Agente";side-pad:6px;label-size:12px;
+                                      checkable:true;checked:root.agent;enabled:root.page==0 && !root.busy && !root.missing;
+                                      hit=>{root.action("agent-mode");edit.focus();}}
+                              }
+                              toolbar-web:=HorizontalLayout {width:261px; spacing:4px;
+                                  toolbar-auto:=ComposerPill{width:38px;height:27px;label:"Auto";side-pad:3px;label-size:11px;checkable:true;
+                                      checked:root.internet-level==3; accessible-label:"Pesquisa web automática";enabled:root.page==0 && !root.busy;
+                                      hit=>{root.action("internet-auto");edit.focus();}}
+                                  toolbar-off:=ComposerPill{width:72px;height:27px;label:"Desligada";side-pad:6px;label-size:12px;checkable:true;
+                                      checked:root.internet-level==0;
+                                      accessible-label:"Internet desligada";enabled:root.page==0 && (!root.busy || root.internet);
+                                      hit=>{root.action("internet-off");edit.focus();}}
+                                  toolbar-fast:=ComposerPill{width:52px;height:27px;label:"Rápida";side-pad:6px;label-size:12px;checkable:true;
+                                      checked:root.internet-level==1;
+                                      accessible-label:"Internet rápida";enabled:root.page==0 && !root.busy;
+                                      hit=>{root.action("internet-fast");edit.focus();}}
+                                  toolbar-deep:=ComposerPill{width:87px;height:27px;label:"Aprofundada";side-pad:6px;label-size:12px;checkable:true;
+                                      checked:root.internet-level==2;
+                                      accessible-label:"Internet aprofundada";enabled:root.page==0 && !root.busy;
+                                      hit=>{root.action("internet-deep");edit.focus();}}
+                              }
+                              toolbar-effort-group:=HorizontalLayout {width:115px;
+                                  toolbar-effort:=ComposerPill{width:115px;height:27px;label:"Esforço: "+root.effort-label;side-pad:4px;label-size:12px;selected:true;
+                                      enabled:root.page==0 && !root.busy;hit=>{root.action("effort-next");edit.focus();}}
+                              }
+                              Rectangle{horizontal-stretch:1;min-width:0px;}
+                          }
+                          if root.agent: HorizontalLayout{
+                              height:24px;spacing:4px;
+                              Caption{text:"AGENTE";width:48px;color:#dd9c7d;font-size:10px;font-weight:700;}
+                              ComposerPill{width:60px;height:24px;label:"Plano";label-size:12px;selected:false;
+                                  checkable:true;checked:root.plan;enabled:root.page==0 && !root.busy && !root.missing;
+                                  hit=>{root.action("plan");edit.focus();}}
+                              ComposerPill{width:56px;height:24px;label:"Loop";label-size:12px;selected:false;
+                                  checkable:true;checked:root.looping;enabled:root.page==0 && !root.busy && !root.missing;
+                                  hit=>{root.action("loop");edit.focus();}}
+                              ComposerPill{width:103px;height:24px;label:root.auto-approve ? "Auto local ON" : "Auto local OFF";label-size:12px;selected:false;
+                                  checkable:true;checked:root.auto-approve;enabled:root.page==0 && !root.missing;
+                                  hit=>{root.action("auto");edit.focus();}}
+                              if root.internet && root.internet-level != 3 && !root.plan && !root.looping: ComposerPill{
+                                  width:137px;height:24px;label:"Pesquisa autônoma";label-size:12px;side-pad:5px;selected:true;
+                                  checkable:true;checked:root.task-research-armed;
+                                  enabled:root.page==0 && !root.busy;
+                                  accessible-description:"A escolha abre uma revisão antes da primeira consulta pública.";
+                                  hit=>{root.action("research-toggle");edit.focus();}}
+                              Rectangle{horizontal-stretch:1;min-width:0px;}
+                          }
+                      }
+                      prompt-action:=FocusBtn{
+                          width:76px;height:30px;x:composer.width - composer.inset - self.width;
+                          y:root.image-attached ? (composer.action-below ? toolbar-main.absolute-position.y - composer.absolute-position.y + toolbar-main.height + 4px : toolbar-main.absolute-position.y - composer.absolute-position.y + (toolbar-main.height - self.height)/2) : prompt-line.absolute-position.y - composer.absolute-position.y;
+                          label:root.working ? "Parar" : "Enviar";label-size:12px;side-pad:6px;
+                          enabled:root.page==0 && (root.working || root.can-submit-prompt);
+                          primary:self.enabled;accent:self.enabled && !root.working;selected:!self.enabled;border-color:#b48759;
+                          hit=>{if root.working {root.action("stop");} else {root.submit();}}
+                      }
+                 }
+                 home-actions:=HorizontalLayout {
+                     visible:root.center-prompt; height:root.center-prompt ? 32px : 0px;
+                     alignment:center; spacing:8px;
+                     for choice[i] in root.center-prompt ? root.quick-actions : []: HomeChoice {
+                         width:root.compact ? 132px : 144px;
+                         label:choice.label; detail:choice.detail; svg-icon:choice.icon;
+                         accessible-label:choice.accessible-title;
+                         enabled:root.page==0 && !root.busy && (!choice.project-needed || !root.missing);
+                         hit=>{root.action(choice.action);edit.focus();}
+                         property <int> measure-revision:root.qa-s18-home-revision;
+                         changed measure-revision=>{root.qa-s18-home-cell(i,self.absolute-position.x,self.absolute-position.y,
+                             self.width,self.height,self.label-fits);}
+                     }
+                 }
+                 Rectangle {min-height:0px;max-height:root.center-prompt ? chat-axis.height : 0px;vertical-stretch:root.center-prompt ? 1 : 0;}
+                 HorizontalLayout {
+                     height:16px;spacing:8px;
+                     Caption{text:root.missing ? "Só chat · Pasta original não encontrada" : root.agent ? "Projeto · "+root.project : "Chat sem acesso ao projeto";
+                         horizontal-stretch:1;min-width:0px;font-size:11px;color:#a9a6ae;}
+                     Caption{text:"Shift + Enter: nova linha";font-size:11px;color:#a9a6ae;}
+                 }
+                            }
+                        }
+                    }
+             }
+          }
+          if root.research-panel-open && root.page==0 && root.research-panel-compact: Rectangle {
+              width:parent.width;height:parent.height;background:#0003;
+              TouchArea{clicked=>{root.action("research-panel-close");research-toggle.focus-control();}}
+          }
+          research-pane:=ResearchPanel {
+             x:parent.width - self.width - 4px; y:4px; height:max(0px,parent.height - 8px);
+             width:root.research-panel-width; visible:root.research-panel-open && root.page==0;
+             entries:root.research-steps;active:root.research-panel-active;
+             close-panel=>{root.action("research-panel-close");research-toggle.focus-control();}
+             open-source(i)=>{root.open-research-source(i);}
+          }
+        }
+    }
+    sidebar-popover:=Rectangle {
+        visible:root.sidebar-popup>0 && root.page==0; width:root.width; height:root.height;
+        TouchArea{clicked=>{root.sidebar-close();}}
+        sidebar-popover-card:=Rectangle {
+            x:root.sidebar-expanded ? (root.compact ? 8px : 12px) : 44px;
+            y:max(6px,root.sidebar-anchor - self.height - 6px);
+            width:268px;
+            height:39px+32px*root.sidebar-option-count
+                +(root.sidebar-popup==1 && root.recent-projects.length==0 ? 23px : 0px)
+                +(root.sidebar-popup==2 && root.free-reason!="" ? 32px : 0px);
+            background:Skin.panel; border-radius:9px; border-color:Skin.line; border-width:1px;
+            TouchArea{}
+            VerticalLayout {
+                padding:7px; spacing:0px;
+                Caption{text:root.sidebar-popup==1 ? "Projetos recentes" : "Ferramentas e utilitários";
+                    height:25px; font-size:12px; font-weight:600; color:Skin.muted;}
+                if root.sidebar-popup==1: VerticalLayout {
+                    SidebarChoiceRow{label:"Escolher outra pasta…"; svg-icon:@image-url("icons/folder-open.svg");
+                        selected:root.sidebar-cursor==0; enabled:!root.busy; hit=>{root.sidebar-choose(0);}}
+                    for recent[j] in root.recent-projects: SidebarChoiceRow {
+                        label:recent.label; accessible-label:"Retomar "+recent.label;
+                        selected:root.sidebar-cursor==j+1; enabled:!root.busy;
+                        if recent.detail!="": Tooltip {SidebarHint{label:recent.detail;}}
+                        hit=>{root.sidebar-choose(j+1);}
+                    }
+                    if root.recent-projects.length==0: Caption{text:"Nenhum projeto recente"; height:23px; font-size:11px;}
+                }
+                if root.sidebar-popup==2: VerticalLayout {
+                    if !root.sidebar-expanded: VerticalLayout {
+                        for item[i] in root.sidebar-rail-actions: SidebarChoiceRow{
+                            label:item.label; selected:root.sidebar-cursor==i; enabled:item.available;
+                            hit=>{root.sidebar-choose(i);}
+                        }
+                    }
+                    for item[i] in root.sidebar-engine-actions: SidebarChoiceRow{
+                        label:item.label; selected:root.sidebar-cursor==i+root.sidebar-rail-count; enabled:item.available;
+                        hit=>{root.sidebar-choose(i+root.sidebar-rail-count);}
+                    }
+                    if root.free-reason!="": Text{
+                        height:32px; font-size:11px;color:Skin.muted;wrap:word-wrap;
+                        vertical-alignment:center; text:root.free-reason;
+                    }
+                }
+            }
+        }
+        sidebar-popup-keys:=FocusScope{
+            width:0px; enabled:sidebar-popover.visible;
+            key-pressed(e)=>{
+                if e.text==Key.Escape {root.sidebar-close();return accept;}
+                if e.text==Key.Tab {root.sidebar-close();return reject;}
+                if e.text==Key.DownArrow {root.sidebar-cursor=mod(root.sidebar-cursor+1,root.sidebar-option-count);return accept;}
+                if e.text==Key.UpArrow {root.sidebar-cursor=mod(root.sidebar-cursor - 1 + root.sidebar-option-count,root.sidebar-option-count);return accept;}
+                if e.text==Key.Return || e.text==Key.Space {root.sidebar-choose(root.sidebar-cursor);return accept;}
+                return reject;
+            }
+        }
+    }
+    menu-popup:=Rectangle {
+        visible:root.menu-index>=0 && root.page==0;
+        x:0px; y:0px; width:root.width; height:root.height;
+        TouchArea{clicked=>{root.close-menu();}}
+        menu-card:=Rectangle {
+            x:app-menu.absolute-position.x;
+            y:menu-strip.height+4px; width:246px;
+            height:12px + root.menu-items.length*34px + (root.menu-index<4 ? 29px : 0px);
+            background:root.popover-surface; border-radius:9px; border-color:root.popover-line; border-width:1px;
+            TouchArea{}
+            VerticalLayout {
+                spacing:0px;
+                if root.menu-index<4: FocusBtn {
+                    height:29px; label:"‹  "+(root.menu-index==0 ? "Arquivo" : root.menu-index==1 ? "Editar" : root.menu-index==2 ? "Exibir" : "Ajuda");
+                    left:true; label-size:12px; side-pad:13px; accessible-label:"Voltar ao menu principal";
+                    hit=>{root.back-to-menu();}
+                }
+                menu-list:=VerticalLayout {
+                    padding:6px; spacing:0px;
+                    for item[k] in root.menu-items: Rectangle {
+                        property <bool> current-view:root.active-view-item(k);
+                        height:34px; border-radius:5px;
+                        background:k==root.menu-row && item.available ? Skin.hover : self.current-view ? #313e49 : transparent;
+                        accessible-role:button; accessible-label:item.label; accessible-enabled:item.available;
+                        accessible-checkable:root.menu-index==2 && k<3; accessible-checked:self.current-view;
+                        accessible-action-default=>{root.select-menu(k);}
+                        if self.current-view: Text {x:9px; width:15px; height:parent.height; text:"✓";
+                            color:Skin.amber; vertical-alignment:center; horizontal-alignment:center;}
+                        Caption {x:root.menu-index==2 ? 31px : 10px; width:parent.width - self.x - 24px; height:parent.height; text:item.label;
+                            font-size:13px; color:item.available ? Skin.text : #8b9099;}
+                        if root.menu-index==4: Caption {x:parent.width - 23px; width:15px; height:parent.height;
+                            text:"›"; horizontal-alignment:center;}
+                        TouchArea {enabled:item.available;mouse-cursor:pointer;
+                            // TouchArea.moved only fires while a mouse button is grabbed.
+                            pointer-event(e)=>{
+                                let px=self.absolute-position.x+self.mouse-x;
+                                let py=self.absolute-position.y+self.mouse-y;
+                                if e.kind==PointerEventKind.move && self.has-hover &&
+                                    (abs(px - root.last-menu-pointer-x)>0.5px || abs(py - root.last-menu-pointer-y)>0.5px) {
+                                    root.menu-row=k;
+                                }
+                                if self.has-hover || e.kind==PointerEventKind.down {
+                                    root.last-menu-pointer-x=px;root.last-menu-pointer-y=py;
+                                }
+                            }
+                            clicked=>{root.select-menu(k);}}
+                    }
+                }
+            }
+        }
+        menu-keys:=FocusScope {
+            width:0px; enabled:root.menu-index>=0;
+            key-pressed(e)=>{
+                if e.text==Key.Escape {root.close-menu();return accept;}
+                if e.text==Key.DownArrow {root.menu-row=root.menu-row+1>=root.menu-items.length ? 0 : root.menu-row+1;return accept;}
+                if e.text==Key.UpArrow {root.menu-row=root.menu-row==0 ? root.menu-items.length - 1 : root.menu-row - 1;return accept;}
+                if e.text==Key.LeftArrow {root.back-to-menu();return accept;}
+                if e.text==Key.RightArrow && root.menu-index==4 {root.select-menu(root.menu-row);return accept;}
+                if e.text==Key.Tab {root.close-menu();return reject;}
+                if e.text==Key.Return || e.text==Key.Space {root.select-menu(root.menu-row);return accept;}
+                return reject;
+            }
+        }
+    }
+    system-popup:=Rectangle {
+        visible:root.telemetry-open && root.page==0;
+        x:0px; y:0px; width:root.width; height:root.height;
+        TouchArea {clicked=>{root.close-telemetry();}}
+        system-card:=Rectangle {
+            x:max(4px,system-menu.absolute-position.x+system-menu.width - self.width);
+            y:menu-strip.height+4px; width:min(342px,parent.width - 8px); height:193px;
+            background:root.popover-surface; border-radius:9px; border-color:root.popover-line; border-width:1px;
+            TouchArea{}
+            telemetry-keys:=FocusScope {
+                x:0px; y:0px; width:parent.width; height:parent.height;
+                enabled:root.telemetry-open;
+                key-pressed(e)=>{
+                    if e.text==Key.Escape {root.close-telemetry();return accept;}
+                    if e.text==Key.Tab || e.text==Key.RightArrow || e.text==Key.DownArrow ||
+                        e.text==Key.LeftArrow || e.text==Key.UpArrow {
+                        root.focus-telemetry-action(e.modifiers.shift || e.text==Key.LeftArrow || e.text==Key.UpArrow);
+                        return accept;
+                    }
+                    return reject;
+                }
+                VerticalLayout {
+                    padding:12px; spacing:5px; alignment:start;
+                    Text {text:"Telemetria / Sistema"; font-size:14px; font-weight:650; color:Skin.text;
+                        height:20px; vertical-alignment:center;}
+                    telemetry-status-row:=HorizontalLayout {
+                        height:20px; spacing:7px;
+                        CenterY {width:7px;
+                            telemetry-dot:=Rectangle {height:7px; border-radius:4px;
+                                background:root.loaded ? #68dbb2 : root.online ? #fabe78 : #9399ad;}
+                        }
+                        Caption {text:(root.cycle!="" ? root.cycle : root.status)+(root.skill!="" ? " · /"+root.skill : "");
+                            color:Skin.body; min-width:0px; horizontal-stretch:1;}
+                        Caption {text:root.engine-name; color:Skin.muted; max-width:160px; horizontal-alignment:right;}
+                    }
+                    context-pill:=Rectangle {
+                        height:49px; border-radius:7px; border-width:1px; border-color:root.popover-line;
+                        background:root.model-starting ? #1b1e24 : Skin.panel;
+                        accessible-role:text; accessible-label:"Contexto: "+root.count; accessible-description:root.context-free;
+                        VerticalLayout {
+                            padding-left:9px; padding-right:9px; alignment:center; spacing:3px;
+                            Caption {text:"Contexto"; height:15px; font-size:11px;}
+                            token-label:=FullNumber {
+                                text:root.context-used!="" ? root.context-used+" · "+root.context-percent : "Contexto indisponível";
+                                height:15px; font-size:12px; color:root.model-starting ? Skin.muted : Skin.body;
+                            }
+                            Rectangle {
+                                height:3px; background:root.model-starting ? #36323b : #3e3943; border-radius:2px;
+                                Rectangle {
+                                    x:0px; width:parent.width * min(1.0,max(0.0,root.ratio)); height:parent.height; border-radius:2px;
+                                    background:root.model-starting
+                                        ? (root.ratio>=0.8 ? #d8797e : root.ratio>=0.45 ? #be976f : #bf8c71)
+                                        : (root.ratio>=0.8 ? #ff777a : root.ratio>=0.45 ? #eab98a : #ffa781);
+                                }
+                            }
+                        }
+                    }
+                    telemetry-row:=HorizontalLayout {
+                        height:22px; spacing:12px; padding-left:2px; padding-right:2px;
+                        ram-label:=FullNumber {text:root.ram-summary!="" ? root.ram-summary : "RAM —";
+                            width:self.preferred-width;color:root.model-starting ? Skin.muted : #dce1eb;font-size:12px;}
+                        vram-label:=FullNumber {text:root.vram-summary!="" ? root.vram-summary : "VRAM —";
+                            width:self.preferred-width;color:root.model-starting ? Skin.muted : Skin.body;font-size:12px;}
+                        Rectangle {horizontal-stretch:1;}
+                    }
+                    header-actions:=HorizontalLayout {
+                        height:29px; spacing:12px; alignment:start;
+                        compact-action:=FocusBtn {width:100px; height:29px; label:"Compactar"; label-size:12px; side-pad:6px; selected:true;
+                            enabled:root.telemetry-open && root.page==0 && root.turns.length>0 && !root.busy;
+                            hit=>{root.close-telemetry();root.action("compact");}}
+                        clear-action:=FocusBtn {width:78px; height:29px; label:"Limpar"; label-size:12px; side-pad:6px; selected:true;
+                            accessible-label:"Limpar e abrir nova conversa";
+                            enabled:root.telemetry-open && root.page==0 && !root.busy;
+                            hit=>{root.close-telemetry();root.action("clear-conversation");edit.focus();}}
+                    }
+                }
+            }
+        }
+    }
+    if root.page>0 && root.page<4: Rectangle{background:Skin.scrim;TouchArea{}
+        Rectangle{width:min(590px,parent.width - 64px);height:min(520px,parent.height - 32px);background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
+            VerticalLayout{padding:24px;spacing:12px;
+                Text{text:root.page==3 ? "Desempenho e memória" : root.page==1 ? "Configurações do Basalt" : root.research-review ? "Autorizar pesquisa pública?" : root.task-resume-review ? "Retomar esta tarefa?" : root.task-command-review ? "Autorizar comando da tarefa?" : root.mcp-review ? (root.mcp-launch ? "Autorizar servidor MCP?" : "Autorizar chamada MCP?") : root.checkpoint-review ? "Revisar checkpoint" : root.skill-review ? "Salvar habilidade do Loop?" : root.lsp-review ? "Autorizar servidor de linguagem?" : root.knowledge-review ? (root.solution-review ? "Salvar solução do Loop?" : "Salvar na biblioteca?") : root.search-review ? "Autorizar consulta à Internet?" : "Autorizar ação do agente?";font-size:21px;color:#fafafa;font-weight:600;}
+                if root.page==1: VerticalLayout{spacing:9px;
+                    Caption{text:"Contexto em tokens";}
+                    HorizontalLayout{spacing:6px;for value in ["8192","16384","32768","65536","98304","131072"]:Btn{label:value;selected:root.ctx==value;hit=>{root.ctx=value;}}}
+                    Caption{text:"Cache KV";}
+                    HorizontalLayout{spacing:6px;for k in ["nvfp4","int8"]:Btn{label:k;selected:root.kv==k;hit=>{root.kv=k;}}}
+                    HorizontalLayout{spacing:10px;Caption{text:"Minutos até liberar a VRAM (0 desativa)";}LineEdit{width:85px;text<=>root.minutes;input-type:number;}}
+                    CheckBox{text:"Lazy · carregar o modelo na primeira mensagem";checked<=>root.lazy;}
+                    Caption{text:"O servidor reinicia após salvar. O arquivo anterior fica em backup.";wrap:word-wrap;}
+                    Rectangle{vertical-stretch:1;}
+                    Caption{text:"Bobo AI Agent   /   Rust   ·   Made with Slint";font-size:11px;}
+                }
+                if root.page==3: VerticalLayout{spacing:6px;
+HorizontalLayout{height:34px;spacing:8px;Btn{width:162px;height:34px;label:"Pasta de backup";selected:true;hit=>{root.action("destination");}} Caption{text:root.backup-dir;}}
+Caption{text:"Perfil de geração   ·   limite de saída "+(root.profile=="Econômico" ? "1.024" : root.profile=="Máximo" ? "6.144" : "3.072")+" tokens";}
+HorizontalLayout{spacing:4px;for p in ["Econômico","Equilibrado","Máximo"]:Btn{label:p;selected:root.profile==p;hit=>{root.profile=p;root.effort=p=="Econômico" ? "low" : p=="Máximo" ? "xhigh" : "high";}}}
+Caption{text:"Raciocínio";}
+HorizontalLayout{for option[i] in ["none","low","high","xhigh"]:Btn{label:["Desligado","Baixo","Alto","Máximo"][i];selected:root.effort==option;hit=>{root.effort=option;}}}
+Caption{text:"Memória deste projeto · enviada em cada pedido · até 2.000 caracteres";}
+Caption{text:root.project;}
+Rectangle{vertical-stretch:1;background:Skin.recessed;border-radius:8px;
+ScrollView{x:7px;y:6px;width:parent.width - 14px;height:parent.height - 12px;horizontal-scrollbar-policy:always-off;
+TextInput{text<=>root.memory;wrap:word-wrap;color:white;single-line:false;}}}
+HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticamente";checked<=>root.auto-memo;}Btn{label:"Limpar";width:84px;hit=>{root.memory="";}}} Caption{text:root.note!="" ? root.note : "Compactação automática ativa · histórico original preservado";color:root.note!="" ? #ffb28b : #999fac;wrap:word-wrap;max-height:36px;}
+}
+ if root.page==2: ScrollView {
+     min-height:235px;
+     vertical-stretch:1; horizontal-scrollbar-policy:always-off; content-y:0px;
+     VerticalLayout {
+         x:0px; y:0px; width:parent.width - 16px;
+         spacing:16px; alignment:start;
+          if root.review!="": Text{text:root.review;color:white;wrap:char-wrap;vertical-alignment:top;}
+          if root.review-diff.length>0: VerticalLayout {
+              spacing:2px; alignment:start;
+              Caption{text:"COMPARAÇÃO DE ARQUIVOS · − removido  + adicionado";height:20px;color:Skin.muted;font-size:11px;}
+              for row in root.review-diff: DeltaLine{kind:row.kind;body:row.text;}
+          }
+ if root.search-review && root.web-urls.length>0: Text{text:"Selecione as páginas adicionais que deseja liberar só neste turno.";color:#94c9ff;wrap:word-wrap;}
+ if root.search-review: VerticalLayout{spacing:10px;
+ for url[i] in root.web-urls: HorizontalLayout{spacing:9px;
+ CheckBox{checked:root.picked[i];toggled=>{root.picked[i]=self.checked;}}
+ Text{text:url;color:white;wrap:char-wrap;vertical-alignment:center;}
+ }
+ }
+ }}
+                if root.page==2: Text{text:root.research-review ? "Somente busca/leitura pública (GET) até o orçamento. Não autoriza escrita, PowerShell, LSP ou MCP." : root.task-resume-review ? "Revise a pasta, os artefatos e o próximo passo. Esta confirmação não restaura permissões anteriores." : root.task-command-review ? "Este comando exige autorização própria; Auto local não se aplica." : root.mcp-review ? (root.mcp-launch ? "Autorize apenas um servidor confiável para este projeto. O Job Object não é uma sandbox. Auto local não se aplica." : "Esta chamada precisa de uma confirmação individual. Auto local não se aplica.") : root.checkpoint-review ? "A restauração é individual e se limita aos arquivos indicados na prévia." : root.lsp-review ? "O servidor será iniciado para o projeto indicado. Esta autorização individual não usa Auto local." : root.skill-review ? "Confira a prévia. A gravação é individual e não substitui habilidades existentes." : root.knowledge-review ? "Esta gravação precisa de uma confirmação individual. Auto local não se aplica." : root.search-review ? "Apenas GET ou cache. Outras URLs exigem autorização. Nenhuma permissão local será alterada." : "Aprovar tudo vale apenas para arquivos locais e PowerShell nesta sessão.";color:#f2bc90;font-size:13px;wrap:word-wrap;}
+                if root.page==2 && (root.working || ((root.search-review || root.research-review) && (root.internet || root.web-urls.length>0)) || (!root.search-review && !root.knowledge-review && !root.lsp-review && !root.skill-review && !root.checkpoint-review && !root.mcp-review && !root.research-review && !root.task-resume-review && !root.task-command-review)): HorizontalLayout {
+                    height:36px; spacing:8px;
+                    if root.working: Btn{width:100px;selected:true;label:"Parar";hit=>{root.action("stop");}}
+                    if (root.search-review || root.research-review) && root.internet: FocusBtn{width:143px;selected:true;label:"Desligar Internet";hit=>{root.action("internet-off");}}
+                    if root.search-review && root.web-urls.length>0: Btn{selected:true;label:"Aprovar consulta + páginas selecionadas";hit=>{root.action("batch");}}
+                    if !root.search-review && !root.knowledge-review && !root.lsp-review && !root.skill-review && !root.checkpoint-review && !root.mcp-review && !root.research-review && !root.task-resume-review && !root.task-command-review: Btn{selected:true;label:"Aprovar tudo (nesta sessão)";hit=>{root.action("all");}}
+                }
+                HorizontalLayout{spacing:10px;
+                    FocusBtn{label:root.page!=2 ? "Cancelar" : "Recusar";selected:true;hit=>{root.action("reject");}}
+                    FocusBtn{width:260px;primary:true;label:root.page==3 ? "Aplicar preferências" : root.page==1 ? "Salvar e reiniciar Basalt" : root.research-review ? "Autorizar pesquisa neste turno" : root.task-resume-review ? "Retomar conforme a prévia" : root.task-command-review ? "Autorizar este comando" : root.mcp-review ? (root.mcp-launch ? "Iniciar servidor" : "Autorizar esta chamada") : root.checkpoint-review ? "Confirmar restauração" : root.lsp-review ? "Autorizar início" : root.skill-review ? "Gravar habilidade" : root.knowledge-review ? "Salvar nota" : root.search-review ? "Aprovar esta consulta" : "Aprovar uma vez";hit=>{root.action("accept");}}
+                }
+            }
+        }
+    }
+
+    if root.page==11: Rectangle {
+        background:Skin.scrim;
+        TouchArea{}
+        Rectangle {
+            width:min(608px,parent.width - 56px); height:min(486px,parent.height - 44px);
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            background:Skin.dialog; border-radius:16px; border-width:1px; border-color:Skin.line;
+            VerticalLayout {
+                padding:22px; spacing:10px;
+                engine-heading:=HorizontalLayout{
+                    property <int> center-rev:root.qa-s18-center-revision;
+                    changed center-rev => { root.qa-s18-row({name:"engine-logo",row-top:self.absolute-position.y,row-height:self.height,
+                        item-top:engine-logo.absolute-position.y,item-height:engine-logo.height}); }
+                    height:43px; spacing:12px;
+                    CenterY { width:32px; engine-logo:=Logo{height:32px;} }
+                    VerticalLayout{
+                        alignment:center;spacing:3px;
+                        Caption{text:"BOBO AI · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
+                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Bobo";
+                             color:#faf1eb;font-size:23px;font-weight:700;}
+                    }
+                    Rectangle{horizontal-stretch:1;}
+                }
+                Text {
+                    text:root.engine-onboarding ? "O Bobo não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
+                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Bobo.";
+                    color:#cdccd4; font-size:13px; wrap:word-wrap;
+                }
+                HorizontalLayout {
+                    height:36px; spacing:7px;
+                    FocusBtn {label:"Basalt (Gerenciado)"; label-size:13px;
+                        checkable:true; checked:root.engine-kind==0; enabled:!root.engine-testing; hit=>{root.action("engine-basalt");}}
+                    FocusBtn {label:"llama.cpp"; label-size:13px;
+                        checkable:true; checked:root.engine-kind==1; enabled:!root.engine-testing; hit=>{root.action("engine-llama");}}
+                    FocusBtn {label:"Ollama"; label-size:13px;
+                        checkable:true; checked:root.engine-kind==2; enabled:!root.engine-testing; hit=>{root.action("engine-ollama");}}
+                }
+                HorizontalLayout {
+                    height:36px; spacing:7px;
+                    FocusBtn {label:"LM Studio"; label-size:13px;
+                        checkable:true; checked:root.engine-kind==3; enabled:!root.engine-testing; hit=>{root.action("engine-lmstudio");}}
+                    FocusBtn {label:"Endpoint OpenAI local"; label-size:13px;
+                        checkable:true; checked:root.engine-kind==4; enabled:!root.engine-testing; hit=>{root.action("engine-custom");}}
+                }
+                Rectangle{height:1px;background:Skin.line;}
+                if root.engine-kind==0: VerticalLayout {
+                    spacing:7px;
+                    Caption{text:"INSTALAÇÃO DO BASALT";color:Skin.muted;font-size:11px;font-weight:700;}
+                    HorizontalLayout{height:34px;spacing:8px;
+                        FocusBtn{label:"Escolher pasta";width:138px; height:34px; label-size:13px;selected:true;
+                            enabled:!root.engine-testing; hit=>{root.action("engine-folder");}}
+                        Caption{text:root.engine-folder=="" ? "Nenhuma pasta escolhida" : root.engine-folder; horizontal-stretch:1;}
+                    }
+                    Text{text:"A pasta deve conter o executável e a configuração do Basalt. Testar consulta o serviço se ele já estiver ligado.";
+                        color:#b9b6c0;font-size:12px;wrap:word-wrap;}
+                }
+                if root.engine-kind!=0: VerticalLayout {
+                    spacing:7px;
+                    Caption{text:"CONEXÃO LOCAL · HTTP /V1";color:Skin.muted;font-size:11px;font-weight:700;}
+                    LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-endpoint;
+                        placeholder-text:"http://127.0.0.1:8080/v1"; accessible-label:"Endereço local do motor";}
+                    LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-model;
+                        placeholder-text:"Modelo (opcional; Testar consulta a lista)"; accessible-label:"Nome do modelo local";}
+                    Text {text:"O Bobo se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
+                        color:#b9b6c0;font-size:12px;wrap:word-wrap;}
+                }
+                if root.engine-feedback!="": Text{
+                    text:root.engine-feedback; color:#ffbf9d; font-size:13px; wrap:word-wrap;
+                    max-height:49px; overflow:elide;
+                }
+                Rectangle{min-height:0px;vertical-stretch:1;}
+                HorizontalLayout {
+                    height:36px;spacing:7px;
+                    FocusBtn{label:root.engine-onboarding ? "Usar sem motor" : "Cancelar"; selected:true; label-size:13px;
+                        hit=>{root.action("engine-skip");}}
+                    FocusBtn{label:root.engine-testing ? "Testando…" : "Testar conexão"; selected:true; label-size:13px;
+                        enabled:!root.engine-testing; hit=>{root.action("engine-test");}}
+                    FocusBtn{label:"Salvar motor"; primary:true; label-size:13px;
+                        enabled:!root.engine-testing; hit=>{root.action("engine-save");}}
+                }
+            }
+        }
+    }
+
+    about-modal:=Rectangle {
+        visible:root.page==14; background:Skin.scrim;
+        TouchArea{}
+        about-card:=Rectangle {
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            width:min(360px,parent.width - 48px); height:193px;
+            background:Skin.dialog; border-radius:12px; border-color:Skin.line; border-width:1px;
+            VerticalLayout {
+                padding:18px; spacing:7px;
+                HorizontalLayout { height:32px; alignment:center; about-logo:=Logo{width:32px; height:32px;} }
+                about-title:=Text{text:"Sobre o Bobo"; height:24px; color:Skin.text;
+                    font-size:19px; font-weight:650; horizontal-alignment:center; vertical-alignment:center;}
+                about-copy:=Text{text:root.about-body; height:48px; color:Skin.body;
+                    font-size:13px; wrap:word-wrap; horizontal-alignment:center; vertical-alignment:center;}
+                HorizontalLayout { height:32px; alignment:center;
+                    about-close:=FocusBtn{width:100px; height:32px; label:"Fechar"; label-size:13px;
+                        selected:true; enabled:root.page==14; hit=>{root.close-about();}}
+                }
+            }
+        }
+    }
+
+    Rectangle{visible:root.page>=4 && root.page!=11 && root.page!=14;background:Skin.scrim;TouchArea{}
+        Rectangle{width:min(root.page>=9 ? 590px : 480px,parent.width - 52px);height:root.page>=7 ? 370px : root.page==4 ? 288px : 222px;
+            x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
+            VerticalLayout{padding:22px;spacing:10px;
+                overview-header:=Text{text:root.page==4 ? "Opções da conversa" : root.page==5 ? "Renomear conversa" : root.page==6 ? "Apagar conversa?" : root.overview-title!="" ? root.overview-title : root.page==12 ? "Servidores locais (MCP)" : root.page==9 ? "Repo Map do projeto" : root.page==10 ? "Servidor de linguagem (LSP)" : root.page==8 ? "Biblioteca de conhecimento" : "Status local";color:#fafafa;font-size:19px;font-weight:600;}
+                if root.page==7: OverviewScroll{body:root.status-text+"\n\n"+root.count;}
+                if root.page==8: OverviewScroll{body:root.status-text;}
+                if root.page==9: OverviewScroll{body:root.status-text;}
+                if root.page==10: OverviewScroll{body:root.status-text;}
+                if root.page==12: OverviewScroll{body:root.status-text;}
+                if root.page==13: OverviewScroll{
+                    changed content-y=>{root.qa-s18-guide-offset=self.content-y;}
+                    body:root.status-text; path-runs:root.overview-detail-runs;path-rich:root.overview-detail-rich;
+                    focus-id:root.qa-s17-focus-target;focus-rev:root.qa-s17-focus-rev;
+                    reveal(id)=>{root.open-local(id);}
+                    focused-id(id)=>{root.qa-s17-focused-id=id;}
+                    property <int> probe:root.task-scroll-probe;
+                    changed probe=>{
+                        self.content-y= -min(42px,max(0px,self.content-height - self.visible-height));
+                        root.task-scroll-checked=self.content-y<0px;
+                    }
+                }
+                if root.page<7: Caption{text:root.selected-title;height:22px;color:Skin.muted;}
+                if root.page==4: Btn{label:root.selected-pin ? "Desafixar" : "Fixar";selected:true;hit=>{root.action("pin");}}
+                if root.page==4: Btn{label:"Renomear";selected:true;hit=>{root.action("rename");}}
+                if root.page==4: Btn{label:"Apagar…";selected:true;hit=>{root.action("delete");}}
+                if root.page==6: Text{color:#e4e7ed;wrap:word-wrap;text:"O histórico desta conversa será apagado permanentemente. Os arquivos do projeto serão mantidos.";}
+                Rectangle{visible:root.page==5;height:root.page==5 ? 42px : 0px;border-radius:8px;background:Skin.recessed;
+                    rename-input:=TextInput{x:10px;width:parent.width - 20px;height:parent.height;single-line:true;color:white;text<=>root.edited-title;vertical-alignment:center;
+                        key-pressed(e)=>{if e.text==Key.Escape{root.action("reject");return accept;}if e.text==Key.Return{root.action("save-name");return accept;}return reject;}
+                    }
+                }
+                HorizontalLayout{spacing:8px;
+                    FocusBtn{label:root.page>=9 && root.xray-working ? "Cancelar" : root.page>=7 || root.page==4 ? "Fechar" : "Cancelar";hit=>{root.action("reject");}}
+                    if root.page==5: Btn{primary:true;label:"Salvar";hit=>{root.action("save-name");}}
+                    if root.page==6: Btn{destructive:true;label:"Sim, apagar";hit=>{root.action("confirm-delete");}}
+                }
+            }
+        }
+    }
+    }
+}

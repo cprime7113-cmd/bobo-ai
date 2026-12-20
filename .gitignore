@@ -1,0 +1,56 @@
+# Build, distribuição e evidências locais
+/target/
+/dist/
+/release/
+/artifacts/
+/captures/
+/evidence/
+/auditoria-local/
+*.exe
+*.dll
+*.pdb
+*.msi
+*.ico
+*.zip
+*.log
+*.tmp
+*.bak
+*.dmp
+
+# Motores, modelos e caches
+/bin/
+/models/
+/weights/
+/unbound-basalt-1.4/
+/cache/
+*.basalt
+*.gguf
+*.safetensors
+*.onnx
+
+# Dados e configuração local
+/historico/
+/history/
+/projetos/
+/projects/
+/painel/
+/backups/
+/conhecimento/
+/data/
+/fixtures-local/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+basalt*.json
+perfil*.json
+mcp_config*.json
+
+# Editor e plataforma
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
