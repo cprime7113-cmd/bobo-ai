@@ -40,9 +40,8 @@ mod win {
 
     pub(super) fn native(attrs: WindowAttributes) -> WindowAttributes {
         let mut attrs = palette(attrs, use_app_colors());
-        // Keep group 1 for the executable/taskbar mascot. The non-client title
-        // uses group 2, a native-size amber mark, not a reduction of a 64px
-        // indexed mascot. Windows continues to own the frame, focus and theme.
+        // Group 1 is for the executable and taskbar; group 2 is for the caption.
+        // Both use the same multiresolution Gume artwork.
         let small_size = unsafe {
             PhysicalSize::new(
                 u32::try_from(GetSystemMetrics(SM_CXSMICON))
@@ -78,17 +77,19 @@ mod win {
 
         #[test]
         fn native_caption_group_has_exact_alpha_frames_and_loads_at_small_icon_sizes() {
-            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bobo-neutral.ico"));
-            let sizes = [16_u8, 20, 24, 28, 32, 36, 40, 48, 56, 64];
+            let bytes = include_bytes!("icons/gume.ico");
+            let sizes = [16_u32, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128, 256];
             assert_eq!(&bytes[..6], &[0, 0, 1, 0, sizes.len() as u8, 0]);
             for (index, size) in sizes.into_iter().enumerate() {
                 let i = 6 + 16 * index;
-                assert_eq!(&bytes[i..i + 8], &[size, size, 0, 0, 1, 0, 32, 0]);
+                let entry_side = (size % 256) as u8;
+                assert_eq!(&bytes[i..i + 8], &[entry_side, entry_side, 0, 0, 1, 0, 32, 0]);
                 let off = u32::from_le_bytes(bytes[i + 12..i + 16].try_into().unwrap()) as usize;
                 assert_eq!(&bytes[off..off + 8], b"\x89PNG\r\n\x1a\n");
                 assert_eq!(&bytes[off + 24..off + 26], &[8, 6]); // 8-bit RGBA
-                let side = u32::from(size);
-                assert!(Icon::from_resource(2, Some(PhysicalSize::new(side, side))).is_ok());
+                for group in [1, 2] {
+                    assert!(Icon::from_resource(group, Some(PhysicalSize::new(size, size))).is_ok());
+                }
             }
             assert!(Icon::from_resource(1, None).is_ok());
         }

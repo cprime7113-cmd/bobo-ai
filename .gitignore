@@ -11,6 +11,7 @@
 *.pdb
 *.msi
 *.ico
+!/src/icons/gume.ico
 *.zip
 *.log
 *.tmp

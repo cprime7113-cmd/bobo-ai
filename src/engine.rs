@@ -178,7 +178,7 @@ fn file_profile(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     file.take(MAX_PROFILE_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_PROFILE_BYTES {
-        return Err("Perfil do Bobo acima do limite de leitura.".into());
+        return Err("Perfil do Gume acima do limite de leitura.".into());
     }
     Ok(Some(bytes))
 }
@@ -189,9 +189,9 @@ fn profile_object(bytes: Option<&[u8]>) -> Result<Value> {
     };
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     let value: Value = serde_json::from_slice(bytes)
-        .map_err(|_| "Perfil do Bobo invalido; corrija o JSON sem iniciar outro motor.")?;
+        .map_err(|_| "Perfil do Gume invalido; corrija o JSON sem iniciar outro motor.")?;
     if !value.is_object() {
-        return Err("Perfil do Bobo precisa ser um objeto JSON.".into());
+        return Err("Perfil do Gume precisa ser um objeto JSON.".into());
     }
     Ok(value)
 }
@@ -306,7 +306,7 @@ pub(crate) fn app_root(exe: &Path) -> Result<PathBuf> {
         .ok_or("LocalAppData indisponivel para a instalacao portatil.")?;
     let data = crate::chat::safe(&data, ".")?;
     if !local_volume(&data) {
-        return Err("Os dados portateis do Bobo precisam ficar em volume local.".into());
+        return Err("Os dados portateis do Gume precisam ficar em volume local.".into());
     }
     let root = crate::chat::safe(&data, "BoboAI")?;
     match fs::create_dir(&root) {
@@ -316,7 +316,7 @@ pub(crate) fn app_root(exe: &Path) -> Result<PathBuf> {
     }
     let root = crate::chat::safe(&root, ".")?;
     if !root.is_dir() {
-        return Err("A pasta de dados portateis do Bobo esta indisponivel.".into());
+        return Err("A pasta de dados portateis do Gume esta indisponivel.".into());
     }
     Ok(root)
 }
@@ -417,7 +417,7 @@ impl EngineProfile {
         profile["engine"] = engine;
         let after = serde_json::to_vec_pretty(&profile)?;
         if after.len() as u64 > MAX_PROFILE_BYTES {
-            return Err("Perfil do Bobo acima do limite de gravacao.".into());
+            return Err("Perfil do Gume acima do limite de gravacao.".into());
         }
         atomic_checked(&path, &after, || {
             if crate::chat::safe(root, PROFILE_FILE)? != path || file_profile(&path)? != before {
@@ -849,7 +849,11 @@ impl Server {
         }
         if c.try_wait()?.is_none() {
             #[cfg(test)]
-            let helper = self.root.join("painel").join("bobo-ai.exe");
+            let helper = {
+                let panel = self.root.join("painel");
+                let current = panel.join("gume.exe");
+                if current.is_file() { current } else { panel.join("bobo-ai.exe") }
+            };
             #[cfg(not(test))]
             let helper = std::env::current_exe()?;
             let s = Command::new(helper)

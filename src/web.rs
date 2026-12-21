@@ -262,7 +262,7 @@ fn request(
     check(chat, until)?;
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            wide(if search {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}else{"bobo-ai"}).as_ptr(),
+            wide(if search {"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}else{"gume"}).as_ptr(),
             WINHTTP_ACCESS_TYPE_NO_PROXY,
             null(),
             null(),

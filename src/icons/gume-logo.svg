@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 104" width="104" height="104">
+  <defs>
+    <linearGradient id="crown" x1="0%" y1="90%" x2="100%" y2="12%">
+      <stop stop-color="#F4F4F5"/><stop offset=".28" stop-color="#FAFAFB"/><stop offset=".74" stop-color="#D5D8DF"/><stop offset="1" stop-color="#BBC0C9"/>
+    </linearGradient>
+    <linearGradient id="crown-bevel" x1="0%" y1="45%" x2="100%" y2="60%">
+      <stop stop-color="#A1A1AA"/><stop offset=".55" stop-color="#B4B8C3"/><stop offset="1" stop-color="#C6CBD4"/>
+    </linearGradient>
+    <linearGradient id="chamfer" x1="20%" y1="82%" x2="85%" y2="11%">
+      <stop stop-color="#FAFAFB"/><stop offset=".45" stop-color="#E4E4E7"/><stop offset="1" stop-color="#F4F4F5"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="12%" y1="0%" x2="43%" y2="100%">
+      <stop stop-color="#F4F4F5"/><stop offset=".32" stop-color="#D8DBE2"/><stop offset=".80" stop-color="#BCC2CD"/><stop offset="1" stop-color="#A5AAB5"/>
+    </linearGradient>
+    <linearGradient id="stem-bevel" x1="100%" y1="76%" x2="15%" y2="20%">
+      <stop stop-color="#B9BFCA"/><stop offset=".55" stop-color="#9CA3AF"/><stop offset="1" stop-color="#8A919E"/>
+    </linearGradient>
+    <linearGradient id="base" x1="5%" y1="100%" x2="35%" y2="0%">
+      <stop stop-color="#808793"/><stop offset=".70" stop-color="#A1A7B2"/><stop offset="1" stop-color="#C3C8D1"/>
+    </linearGradient>
+    <linearGradient id="base-top" x1="0%" y1="75%" x2="100%" y2="20%">
+      <stop stop-color="#F4F4F5"/><stop offset=".47" stop-color="#D4D4D8"/><stop offset=".82" stop-color="#E4E4E7"/><stop offset="1" stop-color="#F5F6F9"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="10%" y1="90%" x2="100%" y2="18%">
+      <stop stop-color="#FAFAFB"/><stop offset=".42" stop-color="#E8EAF0"/><stop offset="1" stop-color="#BEC4CE"/>
+    </linearGradient>
+    <linearGradient id="bar-bevel" x1="35%" y1="0%" x2="45%" y2="100%">
+      <stop stop-color="#ACB3C0"/><stop offset=".68" stop-color="#9CA3AF"/><stop offset="1" stop-color="#71717A"/>
+    </linearGradient>
+    <linearGradient id="inner-hook" x1="50%" y1="10%" x2="65%" y2="100%">
+      <stop stop-color="#A8AFBC"/><stop offset=".6" stop-color="#D2D7E0"/><stop offset="1" stop-color="#E4E4E7"/>
+    </linearGradient>
+    <linearGradient id="outer-hook" x1="10%" y1="90%" x2="70%" y2="35%">
+      <stop stop-color="#9299A5"/><stop offset=".59" stop-color="#B9BFCA"/><stop offset="1" stop-color="#A6AFBC"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="67%" y1="0%" x2="45%" y2="100%">
+      <stop stop-color="#D1D7E1"/><stop offset=".38" stop-color="#BEC5D0"/><stop offset="1" stop-color="#919BA9"/>
+    </linearGradient>
+    <linearGradient id="tip-polish" x1="12%" y1="100%" x2="100%" y2="0%">
+      <stop stop-color="#AFB0B3"/><stop offset=".56" stop-color="#CBCCCF"/><stop offset=".84" stop-color="#E3E3E5"/><stop offset="1" stop-color="#F1F1F2"/>
+    </linearGradient>
+    <linearGradient id="leading-bevel" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop stop-color="#A7A7AB"/><stop offset=".42" stop-color="#F4F4F5"/><stop offset="1" stop-color="#E4E4E7"/>
+    </linearGradient>
+
+    <linearGradient id="cut-glint" gradientUnits="userSpaceOnUse" x1="0" y1="104" x2="24" y2="80">
+      <stop stop-color="#F5F5F6" stop-opacity=".04"/><stop offset=".50" stop-color="#F5F5F6" stop-opacity=".70"/><stop offset="1" stop-color="#F5F5F6" stop-opacity=".18"/>
+    </linearGradient>
+  </defs>
+  <polygon points="29,0 98,0 84,14 34,14 24,8" fill="url(#crown)"/>
+  <polygon points="34,14 84,14 73,25 38,25" fill="url(#crown-bevel)"/>
+  <polygon points="0,29 29,0 34,14 15,34" fill="url(#chamfer)"/>
+  <polygon points="0,29 15,34 15,84 0,100" fill="url(#stem)"/>
+  <polygon points="15,34 34,14 38,25 25,39 25,74 15,84" fill="url(#stem-bevel)"/>
+  <polygon points="6.5,104 21,91 68,91 77,104" fill="url(#base)"/>
+  <polygon points="21,91 33,79 73,79 68,91" fill="url(#base-top)"/>
+  <polygon points="71,38 103,38 91,51 58,51" fill="url(#bar)"/>
+  <polygon points="58,51 91,51 80,62 47,62" fill="url(#bar-bevel)"/>
+  <polygon points="91,51 91,70 68,91 73,79 80,70 80,62" fill="url(#inner-hook)"/>
+  <polygon points="103,38 103,77 77,104 68,91 91,70 91,51" fill="url(#outer-hook)"/>
+  <path d="M91 70 103 77 77 104 68 91Z" fill="url(#fold)"/>
+  <path d="M91 70 103 77l-.7.7L91.3 71l-1-.3Z" fill="#E9EDF4" opacity=".50"/>
+  <path d="M75 14 98 0 84 14 73 25 70.5 25Z" fill="url(#tip-polish)"/>
+  <path d="M75 14 98 0 84 14Z" fill="#ECECEE" opacity=".30"/>
+  <path d="M75 14 98 0 95.6 2.4 76.3 14Z" fill="#F4F4F5" opacity=".46"/>
+  <path d="M71 38 74 38 53 59 47 62Z" fill="url(#leading-bevel)"/>
+  <path d="M52 59 58 51 65 51 47 62Z" fill="#EEEEF0" opacity=".82"/>
+  <path d="M0 100 15 84 25 74 21.7 79.5 2 98Z" fill="url(#cut-glint)"/>
+  <path d="M6.5 104 21 91 33 79 34.7 79 23 92 9 102.5Z" fill="url(#cut-glint)"/>
+  <path d="M65 79H73L68 91Z" fill="#BDC5D2" opacity=".48"/>
+  <path d="M0 29 29 0H98l-2.0 1.0H30L1.1 30V97.9L0 99Z" fill="#FFFFFF" opacity=".50"/>
+  <path d="M14.3 34.1 33.8 13.9H84l-1.1 1.0H34.6L15.7 34.8v48.3l-1.4 1.6Z" fill="#F4F6FA" opacity=".70"/>
+  <path d="M58 51h33v19L68 91H21l.72-.72h46.0L90.18 69.5V51.82H57.2Z" fill="#F4F6FA" opacity=".76"/>
+  <path d="M71 38h32v39l-1.1.9V39.1H70Z" fill="#E6EBF2" opacity=".54"/>
+</svg>

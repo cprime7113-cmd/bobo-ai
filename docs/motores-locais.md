@@ -14,11 +14,11 @@ $catalogo = Invoke-RestMethod -Uri "$base/models" -TimeoutSec 5 -MaximumRedirect
 $catalogo.data | Select-Object -ExpandProperty id
 ```
 
-Esse comando consulta o catálogo. Não envia conversa nem pede geração. O Bobo aceita HTTP local em `127.0.0.1` ou `localhost`, com porta explícita. Não coloque senha, token ou chave no endereço. Um servidor local pode repassar dados a outro serviço. Confira a configuração do motor antes de usar dados privados.
+Esse comando consulta o catálogo. Não envia conversa nem pede geração. O Gume aceita HTTP local em `127.0.0.1` ou `localhost`, com porta explícita. Não coloque senha, token ou chave no endereço. Um servidor local pode repassar dados a outro serviço. Confira a configuração do motor antes de usar dados privados.
 
 ## 2. Selecione e confirme o modelo
 
-1. Em **Motor local**, confira o perfil, a porta e o ID. Use a URL base terminada em `/v1`. O Bobo acrescenta a rota da operação.
+1. Em **Motor local**, confira o perfil, a porta e o ID. Use a URL base terminada em `/v1`. O Gume acrescenta a rota da operação.
 2. Clique em **Testar conexão**. Se o campo do modelo estava vazio, confira se a sugestão é o ID desejado. Copie o ID completo, incluindo sufixos como `:latest` quando presentes.
 3. Informe o contexto realmente configurado no servidor. Em perfis compatíveis, o valor inicial é 32.768 tokens, com intervalo aceito de 1.024 a 262.144. Esse campo não aumenta a capacidade do motor.
 4. Clique em **Salvar motor**. No Chat, com a pesquisa desligada, envie “Responda somente com o resultado de 6 × 7”. Confira se a resposta termina corretamente.
@@ -27,14 +27,14 @@ Esse comando consulta o catálogo. Não envia conversa nem pede geração. O Bob
 
 | O que acontece | O que conferir |
 |---|---|
-| Conexão não confirmada | Confira a porta, o servidor e a rota. O Bobo não segue redirecionamentos nem envia credenciais ao consultar o catálogo. |
+| Conexão não confirmada | Confira a porta, o servidor e a rota. O Gume não segue redirecionamentos nem envia credenciais ao consultar o catálogo. |
 | Sem modelos | Verifique se o servidor anuncia modelos locais aceitos em `data[].id`. A lista é filtrada e limitada. |
 | ID não listado | O catálogo trouxe outros IDs. Confira maiúsculas, tag e perfil. O cliente examina até 512 entradas e conserva até 64 IDs únicos aceitos. |
 | Conectado, mas sem resposta | Confira o suporte do servidor a `POST /v1/chat/completions` com streaming. O modelo pode precisar de tempo para carregar mesmo que apareça no catálogo. |
 | Conversas curtas funcionam e as longas falham | Compare o limite do motor com o tamanho da entrada, das ferramentas e da saída reservada. Reduza o histórico em uma conversa de teste. |
 | Chat funciona e Agente falha | Confira o suporte do modelo e do template a chamadas de ferramentas. Teste com um projeto descartável. |
 
-O catálogo de um motor compatível não garante que o modelo já esteja na memória. A visão no Bobo exige o Basalt gerenciado com o recurso ativo.
+O catálogo de um motor compatível não garante que o modelo já esteja na memória. A visão no Gume exige o Basalt gerenciado com o recurso ativo.
 
 ## 4. Teste a interrupção
 

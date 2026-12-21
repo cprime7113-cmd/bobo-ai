@@ -47,7 +47,7 @@ impl State {
             "about" => {
                 a.invoke_show_about(
                     format!(
-                        "Bobo AI · Sprint 18\nVersão {}\nAssistente local para Windows.",
+                        "Gume · Sprint 18\nVersão {}\nAssistente local para Windows.",
                         env!("CARGO_PKG_VERSION")
                     )
                     .into(),
@@ -59,14 +59,23 @@ impl State {
                 // dynamic destination, or opening of other local documents.
                 const LIMIT: u64 = 256 * 1024;
                 let mut text = String::new();
-                windows::regular(&self.root.join("painel/Guia-Bobo-AI.md"))?
+                let guide = self.root.join("painel/Guia-Gume.md");
+                // Fall back only when the new filename is absent, never on validation errors.
+                let guide = match std::fs::symlink_metadata(&guide) {
+                    Ok(_) => guide,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        self.root.join("painel/Guia-Bobo-AI.md")
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                windows::regular(&guide)?
                     .take(LIMIT + 1)
                     .read_to_string(&mut text)?;
                 if text.len() as u64 > LIMIT {
-                    return Err("O Guia do Bobo excedeu o limite de leitura.".into());
+                    return Err("O Guia do Gume excedeu o limite de leitura.".into());
                 }
                 (
-                    "Guia do Bobo AI",
+                    "Guia do Gume",
                     text.trim_start_matches('\u{feff}').to_owned(),
                 )
             }

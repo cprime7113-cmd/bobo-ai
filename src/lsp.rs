@@ -570,7 +570,7 @@ fn settings(spec: &ServerSpec) -> Value {
             "diagnostics":{"enable":true}
         }),
         Flavor::Typescript => json!({
-            "hostInfo":"Bobo AI","disableAutomaticTypingAcquisition":true,"plugins":[],
+            "hostInfo":"Gume","disableAutomaticTypingAcquisition":true,"plugins":[],
             "tsserver":{"path":spec.tsserver.as_ref().and_then(|(p,_)| p.to_str())}
         }),
         Flavor::Python => {
@@ -1134,7 +1134,7 @@ impl Client {
             "textDocument":{"synchronization":{"didSave":true},"publishDiagnostics":{"versionSupport":true},
                             "documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}
         });
-        let params = json!({"processId":std::process::id(),"clientInfo":{"name":"Bobo AI"},
+        let params = json!({"processId":std::process::id(),"clientInfo":{"name":"Gume"},
             "rootUri":uri,"workspaceFolders":[{"uri":uri,"name":"Projeto"}],
             "capabilities":capabilities,"initializationOptions":self.config});
         let response = self.call("initialize", params, Instant::now() + INIT, cancel)?;

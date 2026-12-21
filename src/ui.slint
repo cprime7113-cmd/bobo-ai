@@ -118,8 +118,12 @@ component FullNumber inherits Text {
     out property <bool> fits:root.width+1.5px>=root.preferred-width;
 }
 component Logo inherits Rectangle {
-    background:Skin.amber;border-radius:self.width*0.28;
-    Path {x:parent.width*0.19;y:parent.height*0.18;width:parent.width*0.62;height:parent.height*0.64;viewbox-width:40;viewbox-height:40;fill:#231914;commands:"M0 36 L19 2 L28 18 L18 36 Z M23 36 L31 22 L39 36 Z";}
+    Image {
+        width:parent.width;
+        height:parent.height;
+        source:@image-url("icons/gume-logo.svg");
+        image-fit:contain;
+    }
 }
 component LocalKeyLink inherits Rectangle {
     in property <TextRun> run;
@@ -527,7 +531,7 @@ component DeltaLine inherits Rectangle {
     }
 }
 export component App inherits Window {
-    in property <string> app-window-title:"Bobo AI Agent";
+    in property <string> app-window-title:"Gume";
     title:root.app-window-title; background:Skin.canvas; default-font-family:"Segoe UI"; default-font-size:15px;
     preferred-width:1070px; preferred-height:740px; min-width:760px; min-height:560px;
     in-out property <int> conversation-view:0;
@@ -631,9 +635,9 @@ export component App inherits Window {
         {label:"Exibir", cmd:"", available:true},
         {label:"Ajuda", cmd:"", available:true}
     ] : [
-        {label:"Guia do Bobo", cmd:"guide", available:true},
+        {label:"Guia do Gume", cmd:"guide", available:true},
         {label:"Logs do Basalt", cmd:"logs", available:root.engine-managed},
-        {label:"Sobre o Bobo", cmd:"about", available:true}
+        {label:"Sobre o Gume", cmd:"about", available:true}
     ];
     public function show-about(body:string) {
         root.about-body=body;
@@ -1210,12 +1214,12 @@ in-out property <bool> auto-memo;
                 CenterY { width:104px;
                     app-menu:=FocusBtn {
                         height:26px; enabled:root.page==0; checkable:true; checked:root.menu-index>=0;
-                        accessible-label:"Menu do Bobo AI";
+                        accessible-label:"Menu do Gume";
                         hit=>{root.open-app-menu();}
                         HorizontalLayout {
                             alignment:start; padding-left:5px; spacing:7px;
                             CenterY {width:19px; menu-logo:=Logo {height:19px;}}
-                            Text {text:"Bobo AI"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
+                            Text {text:"Gume"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
                             Text {text:"⌄"; font-size:12px; color:Skin.muted; vertical-alignment:center;}
                         }
                     }
@@ -2143,7 +2147,7 @@ in-out property <bool> auto-memo;
                     CheckBox{text:"Lazy · carregar o modelo na primeira mensagem";checked<=>root.lazy;}
                     Caption{text:"O servidor reinicia após salvar. O arquivo anterior fica em backup.";wrap:word-wrap;}
                     Rectangle{vertical-stretch:1;}
-                    Caption{text:"Bobo AI Agent   /   Rust   ·   Made with Slint";font-size:11px;}
+                    Caption{text:"Gume   /   Rust   ·   Made with Slint";font-size:11px;}
                 }
                 if root.page==3: VerticalLayout{spacing:6px;
 HorizontalLayout{height:34px;spacing:8px;Btn{width:162px;height:34px;label:"Pasta de backup";selected:true;hit=>{root.action("destination");}} Caption{text:root.backup-dir;}}
@@ -2211,15 +2215,15 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                     CenterY { width:32px; engine-logo:=Logo{height:32px;} }
                     VerticalLayout{
                         alignment:center;spacing:3px;
-                        Caption{text:"BOBO AI · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
-                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Bobo";
+                        Caption{text:"GUME · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
+                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Gume";
                              color:#faf1eb;font-size:23px;font-weight:700;}
                     }
                     Rectangle{horizontal-stretch:1;}
                 }
                 Text {
-                    text:root.engine-onboarding ? "O Bobo não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
-                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Bobo.";
+                    text:root.engine-onboarding ? "O Gume não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
+                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Gume.";
                     color:#cdccd4; font-size:13px; wrap:word-wrap;
                 }
                 HorizontalLayout {
@@ -2257,7 +2261,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                         placeholder-text:"http://127.0.0.1:8080/v1"; accessible-label:"Endereço local do motor";}
                     LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-model;
                         placeholder-text:"Modelo (opcional; Testar consulta a lista)"; accessible-label:"Nome do modelo local";}
-                    Text {text:"O Bobo se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
+                    Text {text:"O Gume se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
                         color:#b9b6c0;font-size:12px;wrap:word-wrap;}
                 }
                 if root.engine-feedback!="": Text{
@@ -2288,7 +2292,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
             VerticalLayout {
                 padding:18px; spacing:7px;
                 HorizontalLayout { height:32px; alignment:center; about-logo:=Logo{width:32px; height:32px;} }
-                about-title:=Text{text:"Sobre o Bobo"; height:24px; color:Skin.text;
+                about-title:=Text{text:"Sobre o Gume"; height:24px; color:Skin.text;
                     font-size:19px; font-weight:650; horizontal-alignment:center; vertical-alignment:center;}
                 about-copy:=Text{text:root.about-body; height:48px; color:Skin.body;
                     font-size:13px; wrap:word-wrap; horizontal-alignment:center; vertical-alignment:center;}
