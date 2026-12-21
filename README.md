@@ -4,6 +4,12 @@ Assistente desktop nativo de IA local para Windows, escrito em Rust e Slint. Con
 
 Desenvolvido com assistência de Codex e DeepSeek.
 
+## Demonstração: da aprovação à fonte
+
+![Interface do Bobo AI: consulta aguardando aprovação, página aberta no painel e resposta com fonte](docs/demo/bobo-ai-demo.gif)
+
+*Cenário simulado na interface real, com dados de teste e sem chamadas de rede ou de modelo. Duração: 25 segundos.*
+
 ## O que há na S20
 
 A pesquisa pública sob demanda abre páginas dentro do plano que você aprova. O Bobo numera trechos das páginas lidas. O modelo aponta os trechos que sustentam a resposta, e o aplicativo monta a citação com o endereço verificado. Se necessário, faz uma única revisão local, sem novas consultas. Se faltar evidência, não apresenta a conclusão como confirmada.
@@ -12,16 +18,28 @@ O Chat tem suporte a imagens quando o motor local anuncia essa capacidade. Para 
 
 ## Compilar no Windows
 
-Você precisa de Windows x64, Rust com toolchain MSVC e das ferramentas de build C++ da Microsoft com Windows SDK. No PowerShell:
+Em Windows x64, instale o [Rust com rustup](https://rust-lang.org/tools/install/) e as [ferramentas de build da Microsoft](https://learn.microsoft.com/cpp/overview/acquire-msvc), com a carga de trabalho **Desenvolvimento para desktop com C++**, o compilador MSVC e um Windows SDK. Abra um novo PowerShell e use Rust estável recente com o alvo `x86_64-pc-windows-msvc`. `rustc -vV` mostra o host ativo. A primeira compilação baixa dependências.
+
+Com [Git para Windows](https://git-scm.com/downloads/win):
 
 ```powershell
+git clone https://github.com/cprime7113-cmd/bobo-ai.git
+Set-Location bobo-ai
 cargo build --release --locked
 cargo test --release --locked
 ```
 
-O executável fica em `target/release/bobo-ai.exe`. Ao abrir sem uma instalação gerenciada ao lado dele, o aplicativo usa uma pasta portátil do usuário e permite configurar o motor.
+Sem Git, baixe **Code > Download ZIP**, extraia e execute os comandos `cargo` na pasta que contém `Cargo.toml`. O executável fica em `target/release/bobo-ai.exe`. O build e a suíte padrão não precisam de Basalt, pesos ou GPU. Alguns testes opt-in exigem rede ou um motor local.
 
-Basalt e pesos **não vêm incluídos**. Para usar Basalt, obtenha o motor separadamente no [repositório oficial](https://github.com/jesdga95/basalt), use um modelo compatível e configure o endereço local e o alias do modelo na tela de configuração. Consulte as instruções do motor e a licença do modelo. Mantenha o endpoint em loopback quando não precisar expô-lo. Os testes unitários não precisam de pesos de modelo; apenas os testes opt-in específicos usam internet ou o motor.
+## Conectar um motor local
+
+O projeto não inclui Basalt nem pesos. Se você instalou o Basalt separadamente, siga o [guia oficial do motor](https://github.com/jesdga95/basalt#quick-start) e confirme os requisitos de hardware antes de baixar um modelo. O [pacote Qwen4 NVFP4 usado no exemplo do Basalt](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) tem cerca de 34,4 GB em disco e licença própria; esse tamanho não é um requisito de VRAM.
+
+1. Inicie o servidor em loopback, conforme o guia do motor. No exemplo oficial, a porta é `8080` e o alias é `qwen4`. Confira se `http://127.0.0.1:8080/health` responde.
+2. Abra `target/release/bobo-ai.exe` e selecione **Endpoint OpenAI local** na primeira abertura ou em **Motor local**. No exemplo, use `http://127.0.0.1:8080/v1` e o alias `qwen4`. Ajuste a porta e o alias se forem diferentes. Informe só a URL base que termina em `/v1`.
+3. Clique em **Testar conexão** e, se estiver tudo certo, em **Salvar motor**. Você também pode escolher **Usar sem motor** e configurar depois.
+
+**Basalt (Gerenciado)** é para instalações com o layout que o Bobo reconhece, não para um servidor instalado separadamente. Sem um layout gerenciado reconhecido, o Bobo usa `%LOCALAPPDATA%\BoboAI` quando esse diretório está disponível.
 
 ## Escopo e privacidade
 
@@ -35,6 +53,8 @@ Basalt e pesos **não vêm incluídos**. Para usar Basalt, obtenha o motor separ
 A S20 de referência passou em compilação release Windows, Clippy, 290 testes automatizados, 8 verificações de interface oculta e 18 gestos nativos de janela. Também passou em três cenários reais com um Basalt isolado: design, versão de Python e versão de PostgreSQL. É uma amostra, não uma garantia universal.
 
 Esta árvore deriva da S20: o ícone neutro é gerado no build e as fixtures foram adaptadas para não depender da máquina de validação. Não é um instalador nem o executável verificado da S20. Como próximos passos, vale medir latência por etapa, mostrar mais evidências da leitura e testar outros cenários de pesquisa.
+
+**Instalação reproduzível:** o código público foi compilado e testado em um Windows x64 com cache vazio e a toolchain MSVC já instalada. A [verificação em um Windows novo do GitHub Actions](https://github.com/cprime7113-cmd/bobo-ai/actions/runs/50697603716) é separada do teste local e não usa GPU nem modelo.
 
 ## Licença
 
