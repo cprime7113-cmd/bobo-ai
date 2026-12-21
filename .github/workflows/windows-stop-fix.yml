@@ -1,0 +1,47 @@
+name: Stop reliability on Windows
+
+on:
+  push:
+    branches:
+      - ci/windows-stop-fix
+
+permissions:
+  contents: read
+
+jobs:
+  verify-stop:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch the exact proposed commit
+        run: |
+          if ($env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$') { throw 'Unexpected commit ID' }
+          $repo = Join-Path $env:RUNNER_TEMP 'bobo-stop-fix'
+          git init -q $repo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $repo fetch --no-tags --depth=1 https://github.com/cprime7113-cmd/bobo-ai.git $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $repo checkout -q --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $repo rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          "BOBO_CHECKOUT=$repo" >> $env:GITHUB_ENV
+          "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-fresh-bobo-stop')" >> $env:GITHUB_ENV
+          "RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+      - name: Compile and test in release mode
+        run: |
+          Set-Location -LiteralPath $env:BOBO_CHECKOUT
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Repeat the Stop regression
+        run: |
+          Set-Location -LiteralPath $env:BOBO_CHECKOUT
+          1..10 | ForEach-Object {
+            Write-Host "Stop regression repetition $_ / 10"
+            cargo test --release --locked chat::polish_checks::full_chat_turn_stops_after_visible_loopback_chunk -- --exact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

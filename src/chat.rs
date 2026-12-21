@@ -3193,7 +3193,7 @@ impl Chat {
                 let mut reasoning_last = None;
                 let mut generated = String::new();
                 let mut text = String::new();
-                let mut last = Instant::now();
+                let mut last = None;
                 let mut limited = false;
                 let mut finished = false;
                 let mut terminal_chunk = false;
@@ -3256,9 +3256,13 @@ impl Chat {
                         if let Some(t) = obj["choices"][0]["delta"]["content"].as_str() {
                             text += t;
                             let visible = crate::perf::streamed_answer(&text);
-                            if last.elapsed().as_millis() > 85 && !visible.trim().is_empty() {
+                            let now = Instant::now();
+                            // Show the first visible delta even when it arrived with the headers.
+                            if !visible.trim().is_empty()
+                                && last.is_none_or(|then| now.duration_since(then).as_millis() > 85)
+                            {
                                 let _ = self.tx.send(Event::Chunk(visible.to_owned()));
-                                last = Instant::now()
+                                last = Some(now);
                             }
                         }
                     }

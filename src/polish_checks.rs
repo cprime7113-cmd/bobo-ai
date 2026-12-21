@@ -78,7 +78,9 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
         Some("fixture-local"),
         None,
     )?;
-    let mock = thread::spawn(move || -> Result<bool> {
+    let (stopped, wait_for_stop) = mpsc::channel();
+    let (peer_done, peer_result) = mpsc::channel();
+    let witness_peer = move || -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut socket = loop {
             match listener.accept() {
@@ -132,28 +134,32 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
             Some("Pergunta descartavel de QA")
         );
 
+        // Deliver the headers and the only delta together. Leave the body unfinished.
         socket.write_all(
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 4096\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 4096\r\n\r\n\
+              data: {\"choices\":[{\"delta\":{\"content\":\"TRECHO-LOOPBACK\"}}]}\n\n",
         )?;
-        // Wait beyond the UI's stream emission throttle. Deliberately never finish the body.
-        thread::sleep(Duration::from_millis(180));
-        socket.write_all(
-            b"data: {\"choices\":[{\"delta\":{\"content\":\"TRECHO-LOOPBACK\"}}]}\n\n",
-        )?;
+        // Arm the existing three-second peer read deadline only after Stop was called.
+        wait_for_stop
+            .recv_timeout(Duration::from_secs(7))
+            .map_err(|error| format!("Mock did not reach the Stop phase: {error}"))?;
         let mut witness = [0u8; 1];
         match socket.read(&mut witness) {
-            Ok(0) => Ok(true),
+            Ok(0) => Ok(()),
             Err(e)
                 if matches!(
                     e.kind(),
                     ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
                 ) =>
             {
-                Ok(true)
+                Ok(())
             }
-            Ok(_) => Ok(false),
+            Ok(_) => Err("Mock peer received unexpected data after Stop".into()),
             Err(e) => Err(format!("Mock peer did not observe EOF or reset after Stop: {e}").into()),
         }
+    };
+    let mock = thread::spawn(move || {
+        let _ = peer_done.send(witness_peer());
     });
     let cancel = Arc::new(AtomicBool::new(false));
     let connection = Connection::default();
@@ -190,23 +196,32 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
             break;
         }
     }
+    let was_active = connection.0.lock().unwrap().is_some();
     let stop = Instant::now();
     cancel.store(true, Ordering::Release);
     connection.stop();
-    assert!(
-        connection.0.lock().unwrap().is_none(),
-        "Stop retained the active socket"
-    );
-    // Do not join failed/hung workers; preserve the assertion's own hard deadline.
-    let res = result.recv_timeout(Duration::from_secs(2))?;
+    let _ = stopped.send(());
+    let slot_cleared = connection.0.lock().unwrap().is_none();
+
+    // Run cleanup before reporting a missing chunk, and never join hung workers.
+    let res = result.recv_timeout(Duration::from_secs(2));
     let stop_elapsed = stop.elapsed();
-    worker.join().expect("Chat worker panicked");
-    assert!(mock.join().expect("Loopback mock panicked")?);
+    let peer = peer_result.recv_timeout(Duration::from_secs(4));
+    if res.is_ok() {
+        worker.join().expect("Chat worker panicked");
+    }
+    if peer.is_ok() {
+        mock.join().expect("Loopback mock panicked");
+    }
     assert!(
         saw_chunk,
-        "Stop was not exercised after a real response chunk"
+        "The first visible response chunk was not emitted"
     );
+    assert!(was_active, "Stop did not have an active socket to close");
+    assert!(slot_cleared, "Stop retained the active socket");
+    let res = res.map_err(|error| format!("Chat worker did not return after Stop: {error}"))?;
     assert!(res.is_err(), "Partial result was incorrectly committed");
+    peer.map_err(|error| format!("Mock peer did not finish after Stop: {error}"))??;
     eprintln!(
         "loopback Stop: confirmed visible chunk, closed peer, {} ms",
         stop_elapsed.as_millis()
