@@ -62,4 +62,6 @@ Confira que **um teste foi executado e passou**. O servidor da fixture usa uma p
 
 O teste não abre a interface e não mede a velocidade do modelo. Para comparar duas versões na interface, mantenha o modelo, a configuração e a entrada iguais. Em uma conversa descartável, meça separadamente **Enviar → primeiro texto visível** e **Enviar → resposta completa**. Use a mesma camada de observação nos dois lados; não conte o rótulo de atividade como texto. Alterne qual versão roda primeiro, separe partidas frias de repetições aquecidas e registre respostas incorretas ou interrompidas além dos tempos.
 
+[Confira os controles da sua sonda de streaming](diagnostico-streaming.md).
+
 [Voltar ao guia de compilação](../README.md#compilar-no-windows)
