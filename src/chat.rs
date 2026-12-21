@@ -242,6 +242,18 @@ impl Session {
 #[derive(Clone, Default)]
 pub struct Connection(Arc<std::sync::Mutex<Option<std::net::TcpStream>>>);
 impl Connection {
+    // Stop sets the flag before locking this slot. A late connect must never
+    // repopulate it after Stop has already returned.
+    fn register(&self, stream: &std::net::TcpStream, cancel: &AtomicBool) -> Result<()> {
+        let mut active = self.0.lock().unwrap();
+        if cancel.load(Ordering::Acquire) {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return Err(task_runner::Stop::Cancelled.into());
+        }
+        *active = Some(stream.try_clone()?);
+        Ok(())
+    }
+
     pub fn stop(&self) {
         if let Some(socket) = self.0.lock().unwrap().take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
@@ -1456,7 +1468,7 @@ impl Chat {
         };
         let mut socket = TcpStream::connect_timeout(&addr, limit(2))?;
         socket.set_write_timeout(Some(limit(10)))?;
-        *self.connection.0.lock().unwrap() = Some(socket.try_clone()?);
+        self.connection.register(&socket, &self.cancel)?;
         self.check()?;
         let body = serde_json::to_vec(data)?;
         write!(
@@ -3193,7 +3205,7 @@ impl Chat {
                 let mut reasoning_last = None;
                 let mut generated = String::new();
                 let mut text = String::new();
-                let mut last = Instant::now();
+                let mut last = None;
                 let mut limited = false;
                 let mut finished = false;
                 let mut terminal_chunk = false;
@@ -3256,9 +3268,13 @@ impl Chat {
                         if let Some(t) = obj["choices"][0]["delta"]["content"].as_str() {
                             text += t;
                             let visible = crate::perf::streamed_answer(&text);
-                            if last.elapsed().as_millis() > 85 && !visible.trim().is_empty() {
+                            let now = Instant::now();
+                            // Show the first visible delta even when it arrived with the headers.
+                            if !visible.trim().is_empty()
+                                && last.is_none_or(|then| now.duration_since(then).as_millis() > 85)
+                            {
                                 let _ = self.tx.send(Event::Chunk(visible.to_owned()));
-                                last = Instant::now()
+                                last = Some(now);
                             }
                         }
                     }

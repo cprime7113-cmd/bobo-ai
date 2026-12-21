@@ -511,7 +511,8 @@ impl EngineProfile {
         Ok(json!({
             "service": "openai-compatible",
             "model": self.model(),
-            "loaded": !models.is_empty(),
+            "has_models": !models.is_empty(),
+            "loaded": models.iter().any(|id| id == self.model()),
             "status": "ok"
         }))
     }
@@ -602,6 +603,12 @@ pub fn label(v: &Value) -> String {
     } else if v["service"] == "openai-compatible" {
         if v["loaded"] == true {
             "Conectado".into()
+        } else if v["has_models"] == true {
+            if v["model"] == "" {
+                "Escolha o modelo".into()
+            } else {
+                "ID não listado".into()
+            }
         } else {
             "Sem modelos".into()
         }
@@ -1197,6 +1204,25 @@ mod tests {
                 .iter()
                 .all(|line| !line.to_ascii_lowercase().starts_with("authorization:"))
         );
+    }
+
+    #[test]
+    fn compatible_health_requires_the_selected_id() {
+        let list = r#"{"data":[{"id":"demo-v2"},{"id":"demo"}]}"#;
+        for (body, id, expected, status) in [
+            (list, "demo", true, "Conectado"),
+            (list, "Demo", false, "ID não listado"),
+            (list, "demo-v", false, "ID não listado"),
+            (list, "", false, "Escolha o modelo"),
+            (r#"{"data":[]}"#, "demo", false, "Sem modelos"),
+        ] {
+            let (mut profile, mock) = engine_mock("200 OK", String::new(), body);
+            profile.model = id.to_owned();
+            let health = profile.health().unwrap();
+            assert_eq!(health["loaded"], expected);
+            assert_eq!(label(&health), status);
+            mock.join().unwrap();
+        }
     }
 
     #[test]

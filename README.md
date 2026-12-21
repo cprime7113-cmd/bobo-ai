@@ -4,6 +4,10 @@ Assistente desktop nativo de IA local para Windows, escrito em Rust e Slint. Con
 
 Desenvolvido com assistência de Codex e DeepSeek.
 
+**Primeiro uso no Windows** · [Compilar](#compilar-no-windows) · [Conectar](#conectar-um-motor-local) · [Resolver problemas](docs/motores-locais.md) · [Privacidade](#escopo-e-privacidade)
+
+Quer conhecer o app sem baixar um modelo? Compile o projeto, abra `target/release/bobo-ai.exe` e escolha **Usar sem motor**. Você pode explorar a interface e configurar a geração depois.
+
 ## Demonstração: da aprovação à fonte
 
 ![Interface do Bobo AI: consulta aguardando aprovação, página aberta no painel e resposta com fonte](docs/demo/bobo-ai-demo.gif)
@@ -40,6 +44,19 @@ O projeto não inclui Basalt nem pesos. Se você instalou o Basalt separadamente
 3. Clique em **Testar conexão** e, se estiver tudo certo, em **Salvar motor**. Você também pode escolher **Usar sem motor** e configurar depois.
 
 **Basalt (Gerenciado)** é para instalações com o layout que o Bobo reconhece, não para um servidor instalado separadamente. Sem um layout gerenciado reconhecido, o Bobo usa `%LOCALAPPDATA%\BoboAI` quando esse diretório está disponível.
+
+### Meu servidor já está rodando. O que preencho?
+
+| Perfil | Endereço inicial no Bobo | Modelo |
+|---|---|---|
+| llama.cpp server | `http://127.0.0.1:8080/v1` | ID anunciado pelo servidor |
+| Ollama | `http://127.0.0.1:11434/v1` | ID local completo, incluindo a tag |
+| LM Studio | `http://127.0.0.1:1234/v1` | ID do modelo servido |
+| OpenAI local personalizado | `http://127.0.0.1:<porta>/v1` | ID retornado por `/v1/models` |
+
+As portas são sugestões do aplicativo. Se o servidor usa outra porta, ajuste o endereço. Para verificar a configuração, envie uma pergunta curta e confira a resposta. O teste de conexão verifica o catálogo do servidor. A geração, o uso de ferramentas e a visão têm requisitos próprios.
+
+Se aparecer **ID não listado**, confira o identificador completo, inclusive letras maiúsculas e minúsculas. O [guia de diagnóstico](docs/motores-locais.md) explica como conferir o catálogo e testar o botão **Parar**.
 
 ## Escopo e privacidade
 
