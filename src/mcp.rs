@@ -72,7 +72,7 @@ impl ServerSpec {
             .collect::<Vec<_>>()
             .concat();
         format!(
-            "Servidor {} (stdio MCP {})\nExecutável: {}\nPasta inicial: {}\nArgumentos (JSON): {}\nSHA-256: {}\nO programa roda com as permissões da sua conta, inclusive acesso a arquivos e rede. O Job Object encerra o processo, mas não isola arquivos nem rede. A opção Internet do Bobo não se aplica a ele.",
+            "Servidor {} (stdio MCP {})\nExecutável: {}\nPasta inicial: {}\nArgumentos (JSON): {}\nSHA-256: {}\nO programa roda com as permissões da sua conta, inclusive acesso a arquivos e rede. O Job Object encerra o processo, mas não isola arquivos nem rede. A opção Internet do Gume não se aplica a ele.",
             self.name,
             PROTOCOL,
             self.program.display(),
@@ -799,7 +799,7 @@ impl Client {
             json!({
                 "protocolVersion":PROTOCOL,
                 "capabilities":{},
-                "clientInfo":{"name":"Bobo AI","version":env!("CARGO_PKG_VERSION")}
+                "clientInfo":{"name":"Gume","version":env!("CARGO_PKG_VERSION")}
             }),
             deadline,
             guard,
@@ -1307,7 +1307,7 @@ impl Manager {
         let (active, _config, _project, _install) =
             self.approved_active(project, server, tool, approved_generation)?;
         Ok(format!(
-            "Enviar uma chamada a {server}/{tool}?\nExecutável em execução: {}\nArgumentos JSON completos:\n{exact}\nO programa pode acessar arquivos e rede com as permissões da sua conta, mesmo com a Internet do Bobo desligada. Revise os dados e efeitos antes de aprovar.",
+            "Enviar uma chamada a {server}/{tool}?\nExecutável em execução: {}\nArgumentos JSON completos:\n{exact}\nO programa pode acessar arquivos e rede com as permissões da sua conta, mesmo com a Internet do Gume desligada. Revise os dados e efeitos antes de aprovar.",
             active.spec.program.display()
         ))
     }

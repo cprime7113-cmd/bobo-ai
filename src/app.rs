@@ -538,7 +538,7 @@ fn turn(i: usize, text: &str, time: Option<&str>, sources: &[history::WebSource]
     let mine = i.is_multiple_of(2);
     Turn {
         mine,
-        author: if mine { "Você" } else { "Bobo AI" }.into(),
+        author: if mine { "Você" } else { "Gume" }.into(),
         timestamp: time.unwrap_or_default().into(),
         body: text.into(),
         sources: source_rows(sources),
@@ -1987,7 +1987,7 @@ impl State {
             self.command(
                 a,
                 Cmd::Detach,
-                "Motor externo salvo. O Bobo não inicia nem controla esse serviço.",
+                "Motor externo salvo. O Gume não inicia nem controla esse serviço.",
             );
         } else {
             a.set_note("Motor salvo. Inicie seu servidor local, se estiver desligado.".into());
@@ -2925,7 +2925,7 @@ impl State {
         {
             if a.get_page() == 0 && !a.get_busy() {
                 a.set_note(
-                    "Este motor não é gerenciado pelo Bobo. Use Motor local para configurar."
+                    "Este motor não é gerenciado pelo Gume. Use Motor local para configurar."
                         .into(),
                 );
             }
@@ -5939,7 +5939,7 @@ fn vision_ui_probe(a:&App,mut state:State,args:&[String])->Result<()>{
     if a.get_image_region()!="Centro"{return Err("Não selecionou o centro.".into());}
     state.action(a,"new")?; if a.get_image_attached()||state.image.is_some(){return Err("Nova conversa manteve o anexo.".into());}
     a.window().set_size(slint::LogicalSize::new(1070.,740.));
-    if physical {a.set_app_window_title("Bobo AI Agent - QA VISÃO (descartável)".into());}
+    if physical {a.set_app_window_title("Gume - QA VISÃO (descartável)".into());}
     a.show()?;
     if physical {vision_drop_qa::position_on_right(a.window());}
     snapshot(a,"visao-sem-anexo.png")?;

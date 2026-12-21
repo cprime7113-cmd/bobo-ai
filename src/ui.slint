@@ -118,8 +118,12 @@ component FullNumber inherits Text {
     out property <bool> fits:root.width+1.5px>=root.preferred-width;
 }
 component Logo inherits Rectangle {
-    background:Skin.amber;border-radius:self.width*0.28;
-    Path {x:parent.width*0.19;y:parent.height*0.18;width:parent.width*0.62;height:parent.height*0.64;viewbox-width:40;viewbox-height:40;fill:#231914;commands:"M0 36 L19 2 L28 18 L18 36 Z M23 36 L31 22 L39 36 Z";}
+    Image {
+        width:parent.width;
+        height:parent.height;
+        source:@image-url("icons/gume-logo.svg");
+        image-fit:contain;
+    }
 }
 component LocalKeyLink inherits Rectangle {
     in property <TextRun> run;
@@ -527,7 +531,7 @@ component DeltaLine inherits Rectangle {
     }
 }
 export component App inherits Window {
-    in property <string> app-window-title:"Bobo AI Agent";
+    in property <string> app-window-title:"Gume";
     title:root.app-window-title; background:Skin.canvas; default-font-family:"Segoe UI"; default-font-size:15px;
     preferred-width:1070px; preferred-height:740px; min-width:760px; min-height:560px;
     in-out property <int> conversation-view:0;
@@ -563,7 +567,7 @@ export component App inherits Window {
     private property <[ShellItem]> sidebar-engine-actions:root.engine-managed ? [
         {label:"Motor local",cmd:"engine-settings",available:!root.busy},
         {label:"Logs do Basalt",cmd:"logs",available:true},
-        {label:"Configurações",cmd:"settings",available:!root.busy},
+        {label:"Configurações",cmd:"settings-hub",available:true},
         {label:"Liberar VRAM",cmd:"free",available:root.free-reason==""},
         {label:root.online ? "Desligar Basalt" : "Ligar Basalt",cmd:"power",available:!root.busy},
     ] : [
@@ -599,7 +603,9 @@ export component App inherits Window {
             let item=i<root.sidebar-rail-count ? root.sidebar-rail-actions[i] : root.sidebar-engine-actions[i - root.sidebar-rail-count];
             if !item.available {return;}
             root.sidebar-close();
-            if item.cmd=="quit" {root.shell-command("quit");} else {root.action(item.cmd);}
+            if item.cmd=="quit" {root.shell-command("quit");}
+            else if item.cmd=="settings-hub" {root.open-settings(2);}
+            else {root.action(item.cmd);}
         }
     }
     private property <bool> first-group-open:false;
@@ -614,7 +620,7 @@ export component App inherits Window {
         {label:"Nova conversa", cmd:"new", available:!root.busy},
         {label:"Escolher projeto…", cmd:"folder", available:!root.busy},
         {label:"Backup", cmd:"backup", available:!root.busy && !root.missing},
-        {label:"Configurações…", cmd:"settings", available:!root.busy && root.engine-managed},
+        {label:"Configurações…", cmd:"settings-hub", available:true},
         {label:"Sair", cmd:"quit", available:!root.busy}
     ] : root.menu-index==1 ? [
         {label:"Copiar última resposta", cmd:"copy-last", available:root.can-copy-last}
@@ -629,9 +635,9 @@ export component App inherits Window {
         {label:"Exibir", cmd:"", available:true},
         {label:"Ajuda", cmd:"", available:true}
     ] : [
-        {label:"Guia do Bobo", cmd:"guide", available:true},
+        {label:"Guia do Gume", cmd:"guide", available:true},
         {label:"Logs do Basalt", cmd:"logs", available:root.engine-managed},
-        {label:"Sobre o Bobo", cmd:"about", available:true}
+        {label:"Sobre o Gume", cmd:"about", available:true}
     ];
     public function show-about(body:string) {
         root.about-body=body;
@@ -643,8 +649,70 @@ export component App inherits Window {
         root.page=0;
         app-menu.focus-control();
     }
+    private property <int> settings-origin:0; // menu, gear, tools popover
+    private property <bool> settings-return-pending:false;
+    function open-settings(origin:int){
+        if root.page!=0 {return;}
+        root.settings-origin=origin;
+        root.page=31;
+    }
+    function return-settings-focus(){
+        if root.settings-origin==1 {
+            if root.sidebar-expanded {sidebar-settings.focus-control();}
+            else {rail-settings.focus-control();}
+        } else if root.settings-origin==2 {
+            if root.sidebar-expanded {sidebar-tools-button.focus-control();}
+            else {rail-tools.focus-control();}
+        } else {app-menu.focus-control();}
+        root.settings-origin=0;
+    }
+    function focus-settings-row(index:int){
+        if index>=2 && index<=4 {
+            settings-scroll.content-y=min(0px,settings-scroll.visible-height - settings-scroll.content-height);
+            if index==2 {settings-activity.focus-control();}
+            else if index==3 {settings-engine.focus-control();}
+            else {settings-perf.focus-control();}
+        } else {settings-close.focus-control();}
+    }
+    function next-settings-focus(reverse:bool){
+        let current=root.qa-settings-focus;
+        if current<0 {root.focus-settings-row(0);return;}
+        if reverse {
+            if current==0 && settings-perf.enabled {root.focus-settings-row(4);}
+            else if (current==0 || current==4) && settings-engine.enabled {root.focus-settings-row(3);}
+            else if current==0 || current>2 {root.focus-settings-row(2);}
+            else {root.focus-settings-row(0);}
+        } else {
+            if current<2 {root.focus-settings-row(2);}
+            else if current<3 && settings-engine.enabled {root.focus-settings-row(3);}
+            else if current<4 && settings-perf.enabled {root.focus-settings-row(4);}
+            else {root.focus-settings-row(0);}
+        }
+    }
     changed page=>{
         if root.page!=0 {root.menu-index=-1;root.telemetry-open=false;}
+        if root.page==31 {
+            root.sidebar-popup=0;
+            root.settings-return-pending=true;
+            settings-scroll.content-y=0px;
+            root.focus-settings-row(0);
+        }
+        if root.page==0 {
+            if root.settings-return-pending {
+                root.settings-return-pending=false;
+                root.return-settings-focus();
+            }
+        }
+    }
+    out property <int> qa-settings-focus:root.page!=31 ? -1 : settings-close.focused ? 0 :
+        settings-activity.focused ? 2 :
+        settings-engine.focused ? 3 : settings-perf.focused ? 4 : -1;
+    out property <bool> qa-settings-gear-focused: sidebar-settings.focused || rail-settings.focused;
+    public function qa-settings-gear-x()->length {
+        return root.sidebar-expanded ? sidebar-settings.absolute-position.x + sidebar-settings.width/2 : rail-settings.absolute-position.x + rail-settings.width/2;
+    }
+    public function qa-settings-gear-y()->length {
+        return root.sidebar-expanded ? sidebar-settings.absolute-position.y + sidebar-settings.height/2 : rail-settings.absolute-position.y + rail-settings.height/2;
     }
     function close-menu(){
         if root.menu-index<0 {return;}
@@ -700,6 +768,7 @@ export component App inherits Window {
         else if cmd=="view-stats" {root.conversation-view=2;tab-stats.focus-control();}
         else if cmd=="sidebar" {root.sidebar-expanded=!root.sidebar-expanded;}
         else if cmd=="guide" || cmd=="about" || cmd=="quit" || cmd=="copy-last" {root.shell-command(cmd);}
+        else if cmd=="settings-hub" {root.open-settings(0);}
         else {root.action(cmd);}
     }
     // Report rendered geometry, not the expected track formula.
@@ -840,7 +909,7 @@ export component App inherits Window {
         if target==6 {return [rail-project.absolute-position.x+12px,rail-project.absolute-position.y+14px];}
         if target==7 {return [rail-tools.absolute-position.x+12px,rail-tools.absolute-position.y+13px];}
         if target==8 {return [sidebar-backup-button.absolute-position.x+14px,sidebar-backup-button.absolute-position.y+13px];}
-        if target==9 {return [sidebar-perf-button.absolute-position.x+14px,sidebar-perf-button.absolute-position.y+13px];}
+        if target==9 {return [root.qa-settings-gear-x(),root.qa-settings-gear-y()];}
         return [sidebar-quit-button.absolute-position.x+14px,sidebar-quit-button.absolute-position.y+13px];
     }
     public function qa-sidebar-measure(index:int) {
@@ -1119,6 +1188,13 @@ in-out property <bool> auto-memo;
     init=>{Palette.color-scheme=dark;edit.focus();}
     shell-focus:=FocusScope {
         width:root.width; height:root.height;
+        capture-key-pressed(e)=>{
+            if root.page==31 {
+                if e.text==Key.Tab {root.next-settings-focus(e.modifiers.shift);return accept;}
+                if e.text==Key.Escape {root.page=0;return accept;}
+            }
+            return reject;
+        }
         key-pressed(e)=>{
             if e.text==Key.Escape && root.menu-index>=0 {root.close-menu();return accept;}
             if e.text==Key.Escape && root.telemetry-open {root.close-telemetry();return accept;}
@@ -1138,12 +1214,12 @@ in-out property <bool> auto-memo;
                 CenterY { width:104px;
                     app-menu:=FocusBtn {
                         height:26px; enabled:root.page==0; checkable:true; checked:root.menu-index>=0;
-                        accessible-label:"Menu do Bobo AI";
+                        accessible-label:"Menu do Gume";
                         hit=>{root.open-app-menu();}
                         HorizontalLayout {
                             alignment:start; padding-left:5px; spacing:7px;
                             CenterY {width:19px; menu-logo:=Logo {height:19px;}}
-                            Text {text:"Bobo AI"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
+                            Text {text:"Gume"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
                             Text {text:"⌄"; font-size:12px; color:Skin.muted; vertical-alignment:center;}
                         }
                     }
@@ -1183,6 +1259,8 @@ in-out property <bool> auto-memo;
                 rail-tools:=SidebarIcon{tip:"Ferramentas e utilitários"; svg-icon:@image-url("icons/sidebar-tools.svg");
                     checkable:true; checked:root.sidebar-popup==2;
                     enabled:!root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
+                rail-settings:=SidebarIcon{tip:"Configurações";svg-icon:@image-url("icons/settings-gear.svg");
+                    enabled:!root.sidebar-expanded && root.page==0;hit=>{root.open-settings(1);}}
             }
             sidebar-flow:=VerticalLayout{visible:root.sidebar-expanded; padding:root.compact ? 8px : 12px; spacing:7px;
                 Caption{text:"Conversas"; height:30px; color:Skin.text; font-size:16px; font-weight:600;}
@@ -1224,8 +1302,8 @@ in-out property <bool> auto-memo;
                         sidebar-status-row:=HorizontalLayout {height:26px; spacing:3px;
                             sidebar-backup-button:=SidebarIcon{width:28px; tip:"Backup"; svg-icon:@image-url("icons/sidebar-backup.svg");
                                 enabled:root.sidebar-expanded && root.page==0 && !root.busy && !root.missing;hit=>{root.action("backup");}}
-                            sidebar-perf-button:=SidebarIcon{width:28px; tip:"Desempenho"; svg-icon:@image-url("icons/sidebar-performance.svg");
-                                enabled:root.sidebar-expanded && root.page==0 && !root.busy && !root.missing;hit=>{root.action("perf");}}
+                            sidebar-settings:=SidebarIcon{width:28px;tip:"Configurações";svg-icon:@image-url("icons/settings-gear.svg");
+                                enabled:root.sidebar-expanded && root.page==0;hit=>{root.open-settings(1);}}
                             sidebar-tools-button:=SidebarIcon{width:28px;tip:"Ferramentas";svg-icon:@image-url("icons/sidebar-tools.svg");
                                 checkable:true; checked:root.sidebar-popup==2;
                                 enabled:root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
@@ -1995,6 +2073,67 @@ in-out property <bool> auto-memo;
             }
         }
     }
+    settings-modal:=Rectangle{
+        visible:root.page==31; x:0px;y:0px;width:root.width;height:root.height;z:12;
+        background:Skin.scrim;TouchArea{enabled:root.page==31;}
+        Rectangle{
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            width:min(548px,parent.width - 24px);height:min(500px,parent.height - 20px);
+            border-radius:14px;border-width:1px;border-color:#3f3f46;background:Skin.dialog;
+            VerticalLayout{padding:15px;spacing:12px;
+                HorizontalLayout{height:48px;spacing:11px;
+                    Rectangle{width:43px;height:43px;border-width:1px;border-radius:10px;border-color:#414149;background:Skin.panel;
+                        Image{width:22px;height:22px;x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+                            source:@image-url("icons/settings-gear.svg");colorize:Skin.text;accessible-role:none;}
+                    }
+                    VerticalLayout{spacing:3px;
+                        Text{text:"Configurações";color:Skin.text;font-size:21px;font-weight:600;vertical-alignment:center;}
+                        Caption{text:"Ajustes de pesquisa, modelo e recursos.";wrap:word-wrap;}
+                    }
+                }
+                settings-scroll:=ScrollView{vertical-stretch:1;horizontal-scrollbar-policy:always-off;
+                    VerticalLayout{width:parent.width - 14px;spacing:12px;alignment:start;
+                        Rectangle{border-radius:9px;border-width:1px;border-color:#39393f;background:Skin.panel;
+                            VerticalLayout{padding:11px;spacing:8px;
+                                Text{text:"Internet e pesquisa";color:Skin.text;font-size:15px;font-weight:600;}
+                                Text{text:root.internet-level==3 ? "Web: Auto" : root.internet-level==2 ? "Web: Aprofundada" : root.internet-level==1 ? "Web: Rápida" : "Web: Desligada";color:Skin.text;font-size:13px;font-weight:600;}
+                                Caption{wrap:word-wrap;color:Skin.body;
+                                    text:"Use o seletor Web na conversa para mudar o modo de pesquisa. As permissões continuam como antes.";}
+                                Rectangle{height:1px;background:#39393f;}
+                                settings-activity:=FocusBtn{height:32px;left:true;label:"Ver atividade da pesquisa";label-size:13px;
+                                    selected:true;enabled:root.page==31;
+                                    accessible-description:"Mostra as buscas e leituras registradas. Não inicia novas consultas.";
+                                    hit=>{root.page=0;if !root.research-panel-open {root.action("research-panel-toggle");}}
+                                    Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
+                                }
+                            }
+                        }
+                        Rectangle{border-radius:9px;border-width:1px;border-color:#39393f;background:Skin.panel;
+                            VerticalLayout{padding:11px;spacing:7px;
+                                Text{text:"Aplicativo";color:Skin.text;font-size:15px;font-weight:600;}
+                                settings-engine:=FocusBtn{height:32px;left:true;label:"Motor local";label-size:13px;selected:true;
+                                    enabled:root.page==31 && !root.busy;hit=>{root.page=0;root.action("engine-settings");}
+                                    Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
+                                }
+                                settings-perf:=FocusBtn{height:32px;left:true;label:"Desempenho e memória";label-size:13px;selected:true;
+                                    enabled:root.page==31 && !root.busy && !root.missing;hit=>{root.page=0;root.action("perf");}
+                                    Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle{height:1px;background:#39393f;}
+                HorizontalLayout{height:36px;spacing:10px;
+                    Caption{text:"Use Esc para voltar";wrap:word-wrap;horizontal-stretch:1;}
+                    settings-close:=FocusBtn{width:164px;height:36px;selected:true;label:"Voltar à conversa";enabled:root.page==31;
+                        border-width:self.focused ? 2px : 1px;
+                        border-color:self.focused ? Skin.active-focus : #8c929f;
+                        hit=>{root.page=0;}}
+                }
+            }
+        }
+    }
     if root.page>0 && root.page<4: Rectangle{background:Skin.scrim;TouchArea{}
         Rectangle{width:min(590px,parent.width - 64px);height:min(520px,parent.height - 32px);background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
             VerticalLayout{padding:24px;spacing:12px;
@@ -2008,7 +2147,7 @@ in-out property <bool> auto-memo;
                     CheckBox{text:"Lazy · carregar o modelo na primeira mensagem";checked<=>root.lazy;}
                     Caption{text:"O servidor reinicia após salvar. O arquivo anterior fica em backup.";wrap:word-wrap;}
                     Rectangle{vertical-stretch:1;}
-                    Caption{text:"Bobo AI Agent   /   Rust   ·   Made with Slint";font-size:11px;}
+                    Caption{text:"Gume   /   Rust   ·   Made with Slint";font-size:11px;}
                 }
                 if root.page==3: VerticalLayout{spacing:6px;
 HorizontalLayout{height:34px;spacing:8px;Btn{width:162px;height:34px;label:"Pasta de backup";selected:true;hit=>{root.action("destination");}} Caption{text:root.backup-dir;}}
@@ -2076,15 +2215,15 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                     CenterY { width:32px; engine-logo:=Logo{height:32px;} }
                     VerticalLayout{
                         alignment:center;spacing:3px;
-                        Caption{text:"BOBO AI · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
-                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Bobo";
+                        Caption{text:"GUME · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
+                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Gume";
                              color:#faf1eb;font-size:23px;font-weight:700;}
                     }
                     Rectangle{horizontal-stretch:1;}
                 }
                 Text {
-                    text:root.engine-onboarding ? "O Bobo não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
-                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Bobo.";
+                    text:root.engine-onboarding ? "O Gume não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
+                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Gume.";
                     color:#cdccd4; font-size:13px; wrap:word-wrap;
                 }
                 HorizontalLayout {
@@ -2122,7 +2261,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                         placeholder-text:"http://127.0.0.1:8080/v1"; accessible-label:"Endereço local do motor";}
                     LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-model;
                         placeholder-text:"Modelo (opcional; Testar consulta a lista)"; accessible-label:"Nome do modelo local";}
-                    Text {text:"O Bobo se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
+                    Text {text:"O Gume se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
                         color:#b9b6c0;font-size:12px;wrap:word-wrap;}
                 }
                 if root.engine-feedback!="": Text{
@@ -2153,7 +2292,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
             VerticalLayout {
                 padding:18px; spacing:7px;
                 HorizontalLayout { height:32px; alignment:center; about-logo:=Logo{width:32px; height:32px;} }
-                about-title:=Text{text:"Sobre o Bobo"; height:24px; color:Skin.text;
+                about-title:=Text{text:"Sobre o Gume"; height:24px; color:Skin.text;
                     font-size:19px; font-weight:650; horizontal-alignment:center; vertical-alignment:center;}
                 about-copy:=Text{text:root.about-body; height:48px; color:Skin.body;
                     font-size:13px; wrap:word-wrap; horizontal-alignment:center; vertical-alignment:center;}
@@ -2165,7 +2304,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
         }
     }
 
-    Rectangle{visible:root.page>=4 && root.page!=11 && root.page!=14;background:Skin.scrim;TouchArea{}
+    Rectangle{visible:root.page>=4 && root.page!=11 && root.page!=14 && root.page!=31;background:Skin.scrim;TouchArea{}
         Rectangle{width:min(root.page>=9 ? 590px : 480px,parent.width - 52px);height:root.page>=7 ? 370px : root.page==4 ? 288px : 222px;
             x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
             VerticalLayout{padding:22px;spacing:10px;

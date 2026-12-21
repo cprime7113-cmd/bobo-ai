@@ -210,7 +210,7 @@ pub fn tray(tx: Tx) -> std::thread::JoinHandle<()> {
         if n.hIcon.is_null() {
             n.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
         }
-        let title = wide("Bobo AI Agent");
+        let title = wide("Gume");
         n.szTip[..title.len()].copy_from_slice(&title);
         if Shell_NotifyIconW(NIM_ADD, &n) == 0 {
             DestroyWindow(h);

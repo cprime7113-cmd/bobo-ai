@@ -18,7 +18,7 @@ fn click(a: &App, target: i32) -> Result<()> {
 
 fn open_category(a: &App, target: i32) -> Result<()> {
     click(a, 14)?;
-    require(a.get_qa_shell_menu_level()==4,"Ícone do Bobo não abriu o menu principal.")?;
+    require(a.get_qa_shell_menu_level()==4,"Ícone do Gume não abriu o menu principal.")?;
     click(a, target)
 }
 
@@ -481,7 +481,7 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
     app_activity::connect(a, &tx);
     let actions=tx.clone();
     a.on_action(move |action| { let _=actions.send(Event::Action(action.into())); });
-    fs::write(state.root.join("painel/Guia-Bobo-AI.md"),
+    fs::write(state.root.join("painel/Guia-Gume.md"),
         "Guia sintético; não usa motor local.\n".repeat(80))?;
     let cfg = engine::config(&state.root);
     require(!cfg.exists(), "A fixture não pode ter motor configurado.")?;
@@ -755,12 +755,12 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
                     click(&a,12)?;
                 }
                 26 => {
-                    require(!a.get_qa_s18_about_open() && a.get_page()==0,"Fechar não dispensou Sobre o Bobo.")?;
+                    require(!a.get_qa_s18_about_open() && a.get_page()==0,"Fechar não dispensou Sobre o Gume.")?;
                     open_category(&a,10)?; key(&a,slint::platform::Key::UpArrow); enter(&a);
                     drain(&mut state,&a,&events)?;
                     require(a.get_qa_s18_about_open(),"Sobre não reabriu antes de testar Escape.")?;
                     key(&a,slint::platform::Key::Escape);
-                    require(!a.get_qa_s18_about_open() && a.get_page()==0,"Escape não dispensou Sobre o Bobo.")?;
+                    require(!a.get_qa_s18_about_open() && a.get_page()==0,"Escape não dispensou Sobre o Gume.")?;
                     a.set_page(11);
                 }
                 27 => { sample_rows(); }
@@ -771,7 +771,7 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
                     open_category(&a,10)?; enter(&a); drain(&mut state,&a,&events)?;
                 }
                 29 => {
-                    require(a.get_page()==13 && a.get_qa_history_dialog_title()=="Guia do Bobo AI",
+                    require(a.get_page()==13 && a.get_qa_history_dialog_title()=="Guia do Gume",
                         "Guia longo deixou de abrir no painel de documentos.")?;
                     a.window().dispatch_event(WindowEvent::PointerScrolled {
                         position:slint::LogicalPosition::new(a.invoke_qa_s18_x(13),a.invoke_qa_s18_y(13)),
