@@ -3455,7 +3455,7 @@ mod tests {
         listener.set_nonblocking(true)?;
         let root = std::env::temp_dir().join(format!("bobo-compatible-{}", crate::stamp()));
         fs::create_dir(&root)?;
-        let (tx, _events) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
         let mut c = Chat {
             tx,
             session: Default::default(),
@@ -3525,15 +3525,30 @@ mod tests {
                 assert!(payload.get("reasoning_effort").is_none());
                 assert!(payload.get("tools").is_none());
                 if sequence == 0 {
-                    let data = concat!(
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"BASALTO-LOCAL-COMPAT\"},\"finish_reason\":null}]}\n\n",
+                    // Withhold the suffix until Chat publishes the prefix. A client that
+                    // buffers the full response cannot accidentally pass on a fast machine.
+                    let prefix = "data: {\"choices\":[{\"delta\":{\"content\":\"BASALTO-\"}}]}\n\n";
+                    let suffix = concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"LOCAL-COMPAT\"}}]}\n\n",
                         "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
                     );
                     write!(
                         socket,
-                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{data}",
-                        data.len()
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{prefix}",
+                        prefix.len() + suffix.len()
                     )?;
+                    socket.flush()?;
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let event = events
+                            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                            .map_err(|_| "Chat did not emit a prefix before the withheld suffix")?;
+                        if let Event::Chunk(text) = event {
+                            assert_eq!(text, "BASALTO-");
+                            break;
+                        }
+                    }
+                    socket.write_all(suffix.as_bytes())?;
                 } else {
                     let data = "corpo privado da fixture: nunca repetir";
                     write!(

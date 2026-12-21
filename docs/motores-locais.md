@@ -50,4 +50,16 @@ cargo test --release --locked compatible_health_requires_the_selected_id
 
 Os testes usam servidores temporários de loopback. Para relatar uma falha, informe o commit, a versão do Windows e do motor, o perfil, o resultado esperado e passos com dados fictícios. Remova conversas, caminhos pessoais, identificadores privados, credenciais e endereços internos.
 
+## 5. Diferencie a entrega incremental de uma resposta apenas rápida
+
+Na raiz de uma cópia limpa do código, rode:
+
+```powershell
+cargo test --release --locked compatible_local_chat_uses_configured_model_and_never_echoes_http_error_body
+```
+
+Confira que **um teste foi executado e passou**. O servidor da fixture usa uma porta de loopback temporária e envia o primeiro trecho junto aos cabeçalhos. Ele só libera o restante da resposta depois que o Chat publica um evento com o prefixo esperado. O cliente precisa então devolver a resposta final completa. Isso verifica a ordem dos eventos em uma geração bem-sucedida, mesmo se a resposta inteira normalmente levar poucos milissegundos.
+
+O teste não abre a interface e não mede a velocidade do modelo. Para comparar duas versões na interface, mantenha o modelo, a configuração e a entrada iguais. Em uma conversa descartável, meça separadamente **Enviar → primeiro texto visível** e **Enviar → resposta completa**. Use a mesma camada de observação nos dois lados; não conte o rótulo de atividade como texto. Alterne qual versão roda primeiro, separe partidas frias de repetições aquecidas e registre respostas incorretas ou interrompidas além dos tempos.
+
 [Voltar ao guia de compilação](../README.md#compilar-no-windows)
