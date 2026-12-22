@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn absolute_relative_unicode_and_punctuation_keep_original_bytes() {
         let t = [
-            r"Arquivos produzidos: X:\FixtureWorkspace\projetos\painel-workspace\index.html.",
+            r"Arquivos produzidos: D:\Basalt\projetos\painel-workspace\index.html.",
             r#"Veja (D:/pasta café/arquivo final.html), "src\fixture.rs";"#,
             "Os arquivos \x60js/app.js\x60 e \x60css/style.css\x60.",
             "1. \x60loja/index.html\x60\r\n- “D:\\Pasta café (2026)\\material”, e \x60docs\x60.",
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(
             candidate(&t),
             vec![
-                r"X:\FixtureWorkspace\projetos\painel-workspace\index.html",
+                r"D:\Basalt\projetos\painel-workspace\index.html",
                 "D:/pasta café/arquivo final.html",
                 r"src\fixture.rs",
                 "js/app.js",
@@ -731,7 +731,7 @@ mod tests {
         fn new() -> Result<Self> {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let root = std::env::temp_dir().canonicalize()?.join(format!(
-                "Bobo-S17-A2-{}-{}-{}",
+                "Gume-S17-A2-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
@@ -752,7 +752,7 @@ mod tests {
                 && actual.parent() == Some(temp.as_path())
                 && actual
                     .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("Bobo-S17-A2-"))
+                    .is_some_and(|s| s.to_string_lossy().starts_with("Gume-S17-A2-"))
             {
                 let _ = fs::remove_dir_all(actual);
             }

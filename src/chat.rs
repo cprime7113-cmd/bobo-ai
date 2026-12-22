@@ -1,5 +1,17 @@
 #[path = "task_runner.rs"]
 mod task_runner;
+#[path = "delivery_quality.rs"]
+mod delivery_quality;
+
+// Only raised by pure text matching before any approval, checkpoint or write.
+#[derive(Debug)]
+struct RejectedEdit(String);
+impl std::fmt::Display for RejectedEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for RejectedEdit {}
 
 use crate::{Event, Result, Tx, engine::*};
 use serde_json::{Value, json};
@@ -166,7 +178,15 @@ impl Session {
         self.internet_level() != InternetLevel::Off
     }
     pub fn auto_research(&self) -> bool {
-        self.internet.load(Ordering::Acquire) == 3
+        matches!(self.internet.load(Ordering::Acquire), 3 | 4)
+    }
+    pub fn catalog_research(&self) -> bool {
+        self.internet.load(Ordering::Acquire) == 4
+    }
+    /// Only the settings action calls this. New/loaded conversations start offline.
+    pub fn select_catalog_research(&self) {
+        self.set_internet(InternetLevel::Off);
+        self.internet.store(4, Ordering::Release);
     }
     pub fn select_auto_research(&self) {
         self.set_internet(InternetLevel::Off);
@@ -174,8 +194,8 @@ impl Session {
     }
     pub fn internet_level(&self) -> InternetLevel {
         match self.internet.load(Ordering::Acquire) {
-            3 if self.web.public_network_active() => InternetLevel::Fast,
-            3 => InternetLevel::Off,
+            3 | 4 if self.web.public_network_active() => InternetLevel::Fast,
+            3 | 4 => InternetLevel::Off,
             value => InternetLevel::from_index(i32::from(value)),
         }
     }
@@ -239,21 +259,58 @@ impl Session {
         };
     }
 }
+struct ResponseRecorder<'a> {
+    tx: &'a Tx,
+    cancel: &'a AtomicBool,
+    timeline: crate::response_metrics::ResponseTimeline,
+    active_body: bool,
+    end: crate::response_metrics::EngineEnd,
+    raw: Option<usize>,
+}
+
+impl<'a> ResponseRecorder<'a> {
+    fn new(chat: &'a Chat, started: Instant) -> Self {
+        Self {
+            tx: &chat.tx,
+            cancel: &chat.cancel,
+            timeline: crate::response_metrics::ResponseTimeline::new(started),
+            active_body: false,
+            end: crate::response_metrics::EngineEnd::Unknown,
+            raw: None,
+        }
+    }
+
+    fn success(&mut self, reason: crate::response_metrics::EngineEnd, bytes: usize) {
+        self.active_body = false;
+        self.end = reason;
+        self.raw = Some(bytes);
+    }
+}
+
+impl Drop for ResponseRecorder<'_> {
+    fn drop(&mut self) {
+        use crate::response_metrics::{EngineEnd, ResponseEvidence};
+        let cancelled = self.cancel.load(Ordering::Acquire);
+        self.timeline.ended = Instant::now();
+        let end = if cancelled {
+            EngineEnd::Cancelled
+        } else if self.active_body {
+            EngineEnd::TransportIncomplete
+        } else {
+            self.end
+        };
+        let _ = self.tx.send(Event::ResponseEvidence(Box::new(ResponseEvidence {
+            timeline: self.timeline,
+            end,
+            raw_visible_bytes: if cancelled { None } else { self.raw },
+        })));
+    }
+}
+
+
 #[derive(Clone, Default)]
 pub struct Connection(Arc<std::sync::Mutex<Option<std::net::TcpStream>>>);
 impl Connection {
-    // Stop sets the flag before locking this slot. A late connect must never
-    // repopulate it after Stop has already returned.
-    fn register(&self, stream: &std::net::TcpStream, cancel: &AtomicBool) -> Result<()> {
-        let mut active = self.0.lock().unwrap();
-        if cancel.load(Ordering::Acquire) {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            return Err(task_runner::Stop::Cancelled.into());
-        }
-        *active = Some(stream.try_clone()?);
-        Ok(())
-    }
-
     pub fn stop(&self) {
         if let Some(socket) = self.0.lock().unwrap().take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
@@ -1165,6 +1222,7 @@ struct ToolScope<'a> {
     // Some(online-at-start) identifies a disposable, read-only investigation.
     investigation: Option<bool>,
     advertised_mcp: Option<McpAdvertisement>,
+    expected_edit_before: Option<[u8; 32]>,
     #[cfg(test)]
     tool_allowlist: Option<&'a [&'a str]>,
 }
@@ -1181,6 +1239,7 @@ impl<'a> ToolScope<'a> {
             approved_activity_label: None,
             investigation: None,
             advertised_mcp: None,
+            expected_edit_before: None,
             #[cfg(test)]
             tool_allowlist: None,
         }
@@ -1454,6 +1513,21 @@ fn loop_solution(folder: &Path, summary: &str, writes: usize) -> Result<crate::k
 
 impl Chat {
     fn completion(&self, data: &Value) -> Result<Box<dyn Read>> {
+        #[cfg(test)]
+        {
+            self.completion_inner(data, || {})
+        }
+        #[cfg(not(test))]
+        {
+            self.completion_inner(data)
+        }
+    }
+
+    fn completion_inner(
+        &self,
+        data: &Value,
+        #[cfg(test)] before_register: impl FnOnce(),
+    ) -> Result<Box<dyn Read>> {
         use std::{io::Write, net::TcpStream};
         let (addr, host, target) = self.session.engine.http_target();
         if !addr.ip().is_loopback() {
@@ -1468,7 +1542,15 @@ impl Chat {
         };
         let mut socket = TcpStream::connect_timeout(&addr, limit(2))?;
         socket.set_write_timeout(Some(limit(10)))?;
-        self.connection.register(&socket, &self.cancel)?;
+        #[cfg(test)]
+        before_register();
+        {
+            let mut active = self.connection.0.lock().unwrap();
+            // Stop sets cancellation before taking this same slot. Do not
+            // publish a clone after Stop already found the slot empty.
+            self.check()?;
+            *active = Some(socket.try_clone()?);
+        }
         self.check()?;
         let body = serde_json::to_vec(data)?;
         write!(
@@ -1757,7 +1839,17 @@ impl Chat {
                 let original = Some(<[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(
                     before.as_bytes(),
                 )));
-                let (after, line) = crate::creation::exact_edit(&before, old, new)?;
+                if let Some(expected) = scope.expected_edit_before
+                    && original != Some(expected)
+                {
+                    scope.expected_edit_before = None;
+                    return Err(RejectedEdit(
+                        "Arquivo publicado mudou antes da edição aprovada; nada foi gravado.".into(),
+                    )
+                    .into());
+                }
+                let (after, line) = crate::creation::exact_edit(&before, old, new)
+                    .map_err(|e| RejectedEdit(e.to_string()))?;
                 self.approve_diff(
                     format!("Editar {} - linha {line}", path.display()),
                     old,
@@ -2755,7 +2847,7 @@ impl Chat {
         profile: (&str, &str),
     ) -> Result<String> {
         let web = &self.session.web;
-        let queries = web.planned_queries().ok_or("Plano público não aprovado.")?;
+        let (queries, grant_generation) = web.public_chat_grant().ok_or("Plano público não aprovado.")?;
         let plan = web.research_snapshot()["plan"].clone();
         let creative = plan["creative"].as_bool() == Some(true);
         let mut opened_here = std::collections::BTreeSet::new();
@@ -2865,7 +2957,7 @@ impl Chat {
         }
         let release_subject = plan["release_subject"].as_str();
         let sources = crate::research::ChatDigest::from_sources(
-            web.chat_sources(&opened_here),
+            web.chat_sources(&opened_here, grant_generation),
             release_subject,
         );
         if sources.is_empty() {
@@ -2894,7 +2986,7 @@ impl Chat {
         };
         let timely = plan["timely"] == true;
         let validate = |draft: &str| {
-            let result = crate::research::render_chat_synthesis(
+            let result = crate::research::validate_chat_synthesis(
                 draft,
                 &sources,
                 prompt,
@@ -2904,7 +2996,7 @@ impl Chat {
             )
             .and_then(|answer| {
                 if creative {
-                    web.originality_check(&answer)
+                    web.originality_check(&answer.text)
                         .map_err(|_| crate::research::ChatSynthesisIssue::LiteralCopy)?;
                 }
                 Ok(answer)
@@ -2956,6 +3048,11 @@ impl Chat {
         let Ok(answer) = validated else {
             return Ok("Abri fontes públicas, mas não consegui sustentar uma resposta com os trechos dessas páginas. Não publiquei o resultado; confira as páginas abertas no painel de pesquisa.".into());
         };
+        self.check()?;
+        if !answer.articles.is_empty() {
+            let _ = self.tx.send(Event::PublicArticles(answer.articles));
+        }
+        let answer = answer.text;
         let answer = if creative {
             let independent = evidence.as_array().map_or(0, |rows| {
                 rows.iter().filter(|r| r["same_as"].is_null()).count()
@@ -3035,9 +3132,20 @@ impl Chat {
         activity: &mut crate::activity::Recorder<'_>,
     ) -> Result<String> {
         let turn_started = Instant::now();
+        let tools = crate::response_metrics::mode();
+        let mut evidence = (!preview && (tools.inspector || tools.verifier)).then(|| ResponseRecorder::new(self, turn_started));
         let agent = scope.agent;
         let root = scope.root.ok_or("Raiz da instalação indisponível.")?;
-        let system = self.system_prompt(agent, root, self.session.internet_level())?;
+        let mut system = self.system_prompt(agent, root, self.session.internet_level())?;
+        system.push_str("\nApresente primeiro o resultado ou a proposta em poucas palavras. Separe o que fez, o que testou e o que falta. Nunca declare que salvou arquivos ou hospedou sem comprovação. Coloque código apenas em blocos Markdown cercados por três crases, com a linguagem.");
+        if !agent {
+            system.push_str(" O Chat não grava arquivos nem executa comandos. Para pedidos de criação ou prévia de site local, faça um único bloco html com documento completo de <!doctype html> até </html>, CSS e JavaScript embutidos, sem dependências externas. Seja compacto para terminar dentro do limite. Oriente usar o botão Hospedar localmente do Gume. Não invente URL, pasta ou servidor ativo. Não inclua blocos de terminal.");
+        } else {
+            system.push_str(" Antes de adaptar código, leia a implementação e os testes relevantes. Siga os padrões e componentes que encontrar. Para pedidos de implementação, use as ferramentas autorizadas e valide o comportamento pedido depois da última edição. Quando falhar, investigue a causa e corrija dentro do escopo. Relate o resultado com caminhos reais, verificações e limites. Não trate planejamento, testes não executados ou uma resposta HTTP como prova de todas as funções. Não substitua comportamento por exemplos ou marcadores TODO. Evite repetir código já salvo.");
+        }
+        if let Some(guide) = delivery_quality::select(prompt) {
+            guide.append(&mut system);
+        }
         let mut msgs = vec![json!({"role":"system","content":system})];
         let (mut limit, budget, _) = crate::perf::profile(profile);
         let engine = &self.session.engine;
@@ -3144,6 +3252,7 @@ impl Chat {
             let _ = self.tx.send(Event::Count(0, measure.unwrap_or_default()));
             steps += 1;
             let generation_started = Instant::now();
+            if let Some(e) = &mut evidence { e.timeline.prepared.get_or_insert(generation_started); }
             let waiting = crate::activity::Wait::begin(&self.tx, activity.enabled());
             let response = if !engine.is_basalt() {
                 self.completion(&data)
@@ -3173,7 +3282,7 @@ impl Chat {
                         {
                             let _ = writeln!(
                                 log,
-                                "[bobo] {} HTTP 500 unrecognized special token in prompt; agent={agent} step={steps} tools={} messages={} tokens={base:?} candidates={fields:?}",
+                                "[gume] {} HTTP 500 unrecognized special token in prompt; agent={agent} step={steps} tools={} messages={} tokens={base:?} candidates={fields:?}",
                                 crate::windows::local_time(),
                                 data["tools"].as_array().map_or(0, Vec::len),
                                 msgs.len()
@@ -3197,6 +3306,7 @@ impl Chat {
                 v => v?,
             };
             self.check()?;
+            if let Some(e) = &mut evidence { e.active_body = true; }
             if !tool_turn {
                 let mut sample = Instant::now();
                 let mut usage = None;
@@ -3206,6 +3316,7 @@ impl Chat {
                 let mut generated = String::new();
                 let mut text = String::new();
                 let mut last = None;
+                let mut engine_end = crate::response_metrics::EngineEnd::Unknown;
                 let mut limited = false;
                 let mut finished = false;
                 let mut terminal_chunk = false;
@@ -3226,6 +3337,9 @@ impl Chat {
                         let obj: Value = serde_json::from_str(d)?;
                         let reason = obj["choices"][0]["finish_reason"].as_str();
                         limited |= reason == Some("length");
+                        if evidence.is_some() && reason.is_some() {
+                            engine_end = crate::response_metrics::EngineEnd::from_reason(reason);
+                        }
                         #[cfg(test)]
                         if let Some(reason) = reason {
                             qa_finish = Some(match reason {
@@ -3250,6 +3364,10 @@ impl Chat {
                             generated.push_str(piece);
                         }
                         if let Some(piece) = delta["content"].as_str() {
+                            if tools.inspector && let Some(e) = &mut evidence
+                                && e.timeline.first_content.is_none() && !piece.trim_start().is_empty() {
+                                e.timeline.first_content = Some(Instant::now());
+                            }
                             generated.push_str(piece);
                         }
                         if let Some(n) = base.filter(|_| sample.elapsed().as_millis() > 650) {
@@ -3269,11 +3387,21 @@ impl Chat {
                             text += t;
                             let visible = crate::perf::streamed_answer(&text);
                             let now = Instant::now();
+                            if tools.inspector && let Some(e) = &mut evidence
+                                && e.timeline.first_visible.is_none() && !visible.trim_start().is_empty() {
+                                e.timeline.first_visible = Some(now);
+                            }
                             // Show the first visible delta even when it arrived with the headers.
                             if !visible.trim().is_empty()
                                 && last.is_none_or(|then| now.duration_since(then).as_millis() > 85)
                             {
-                                let _ = self.tx.send(Event::Chunk(visible.to_owned()));
+                                let event = Event::Chunk(visible.to_owned());
+                                // Sample immediately before the send: exclude snapshot allocation/copy.
+                                // Sampling after send could place the mark after a fast UI receiver.
+                                let queued = (tools.inspector && evidence.is_some()).then(Instant::now);
+                                if self.tx.send(event).is_ok() && let (Some(at), Some(e)) = (queued, &mut evidence) {
+                                    e.timeline.enqueued(at);
+                                }
                                 last = Some(now);
                             }
                         }
@@ -3313,6 +3441,7 @@ impl Chat {
                         .tx
                         .send(Event::Info(format!("{PUBLIC_GENERATION_PREFIX}{counters}")));
                 }
+                if let Some(e) = &mut evidence { e.success(engine_end, visible.len()); }
                 let _ = self.tx.send(Event::ReplyTelemetry(timing, reasoning));
                 return Ok(answer);
             }
@@ -3322,6 +3451,7 @@ impl Chat {
                 bounded_model_json(res, MAX_COMPAT_JSON)?
             };
             drop(waiting);
+            if let Some(e) = &mut evidence { e.active_body = false; }
             let choice = &result["choices"][0];
             let msg = &choice["message"];
             let accepted_batch = batch(choice);
@@ -3342,6 +3472,11 @@ impl Chat {
             let raw = msg["content"].as_str().unwrap_or_default();
             let (inline, visible) = crate::perf::separate_reasoning(raw);
             if calls.is_empty() {
+                if tools.inspector && let Some(e) = &mut evidence {
+                    let now = Instant::now();
+                    if !raw.trim_start().is_empty() { e.timeline.first_content.get_or_insert(now); }
+                    if !visible.trim_start().is_empty() { e.timeline.first_visible.get_or_insert(now); }
+                }
                 let answer = finish_text(visible.to_owned(), choice["finish_reason"] == "length")?;
                 let mut reasoning = String::new();
                 if let Some(piece) = crate::perf::local_reasoning(msg).or(inline) {
@@ -3356,6 +3491,7 @@ impl Chat {
                     turn_started.elapsed(),
                     None,
                 );
+                if let Some(e) = &mut evidence { e.success(crate::response_metrics::EngineEnd::from_reason(choice["finish_reason"].as_str()), visible.len()); }
                 let _ = self.tx.send(Event::ReplyTelemetry(timing, reasoning));
                 return Ok(answer);
             }
@@ -3453,7 +3589,7 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
-        let root = std::env::temp_dir().join(format!("bobo-compatible-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-compatible-{}", crate::stamp()));
         fs::create_dir(&root)?;
         let (tx, _events) = mpsc::channel();
         let mut c = Chat {
@@ -3676,7 +3812,7 @@ mod tests {
     }
     #[test]
     fn investigation_blocks_mutations_recursion_lsp_start_and_private_paths() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-investigate-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-investigate-guard-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join(".env"), "fixture-only-private-placeholder")?;
         let (tx, rx) = mpsc::channel();
@@ -3778,7 +3914,7 @@ mod tests {
 
     #[test]
     fn investigation_has_eight_rounds_and_cancels_before_next_dispatch() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-investigate-rounds-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-investigate-rounds-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join("fixture.rs"), "pub fn contexto_fixture() {}\n")?;
         let (tx, _rx) = mpsc::channel();
@@ -3933,7 +4069,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local e fixture; o Agente pai pode chamar somente investigate"]
     fn live_investigate_agent() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-investigate-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-investigate-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(folder.join("src"))?;
         fs::create_dir_all(home(&root))?;
@@ -4002,7 +4138,7 @@ mod tests {
 
     #[test]
     fn xray_tools_are_for_agent_and_plan_only() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-map-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-map-guard-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join("lib.rs"), "pub fn ajustar_fixture() {}\n")?;
         let (tx, rx) = mpsc::channel();
@@ -4071,7 +4207,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local; fixture permite somente repo_map e a edição local pré-definida"]
     fn live_repo_map_agent() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-map-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-map-{}", crate::stamp()));
         let folder = root.join("projeto");
         let file = folder.join("src").join("lib.rs");
         fs::create_dir_all(file.parent().unwrap())?;
@@ -4164,7 +4300,7 @@ mod tests {
     }
     #[test]
     fn knowledge_direct_calls_obey_mode_gate() {
-        let root = std::env::temp_dir().join(format!("bobo-knowledge-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-knowledge-guard-{}", crate::stamp()));
         fs::create_dir(&root).unwrap();
         let (tx, rx) = mpsc::channel();
         let mut c = Chat {
@@ -4217,7 +4353,7 @@ mod tests {
 
     #[test]
     fn knowledge_save_cannot_use_fake_stdout_or_auto_approval() {
-        let root = std::env::temp_dir().join(format!("bobo-knowledge-approval-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-knowledge-approval-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(&folder).unwrap();
         let (tx, rx) = mpsc::channel();
@@ -4295,7 +4431,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local; executa apenas o verificador e uma edição esperada em fixture"]
     fn live_knowledge_loop() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-knowledge-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-knowledge-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(&folder)?;
         fs::create_dir_all(home(&root))?;
@@ -4391,7 +4527,7 @@ mod tests {
     #[test]
     #[ignore = "Basalt local e verificador fixo em projeto temporário"]
     fn live_loop() {
-        let root = std::env::temp_dir().join(format!("bobo-loop-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-loop-{}", crate::stamp()));
         let folder = root.join("proj");
         fs::create_dir_all(&folder).unwrap();
         fs::create_dir_all(home(&root)).unwrap();
@@ -4475,7 +4611,7 @@ mod tests {
     }
     #[test]
     fn devices_and_alias() {
-        let d = std::env::temp_dir().join(format!("bobo-dev-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-dev-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         for n in [
             "nul",
@@ -4536,7 +4672,7 @@ mod tests {
         assert!(!c.session.plan)
     }
     #[test]
-    fn project_deps_reads_bobo_in_plan_offline() {
+    fn project_deps_reads_gume_in_plan_offline() {
         let (tx, rx) = mpsc::channel();
         let mut c = Chat {
             session: Default::default(),
@@ -4627,7 +4763,7 @@ mod tests {
     }
     #[test]
     fn chat_prompt_skips_project_context_and_distinguishes_evidence() {
-        let root = std::env::temp_dir().join(format!("bobo-chat-levels-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-chat-levels-{}", crate::stamp()));
         let c = Chat {
             tx: mpsc::channel().0,
             session: Default::default(),
@@ -4796,7 +4932,7 @@ mod tests {
     }
     #[test]
     fn list_pages_and_fail_closed() {
-        let d = std::env::temp_dir().join(format!("bobo-dir-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-dir-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         for i in (0..153).rev() {
             fs::write(d.join(format!("{i:03}")), []).unwrap()
@@ -5220,7 +5356,7 @@ mod tests {
     }
     #[test]
     fn approved_operations() {
-        let d = std::env::temp_dir().join(format!("bobo-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         let (tx, rx) = mpsc::channel();
         let c = Chat {
@@ -5262,7 +5398,7 @@ mod tests {
     }
     #[test]
     fn refuse() {
-        let d = std::env::temp_dir().join(format!("bobo-refuse-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-refuse-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         let (tx, rx) = mpsc::channel();
         let c = Chat {

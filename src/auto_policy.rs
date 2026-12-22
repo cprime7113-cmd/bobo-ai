@@ -91,6 +91,12 @@ const CLOTHING: Brief = creative!(
     "accessible clothing ecommerce size guide product filters WCAG",
     "fashion storefront visual hierarchy original product catalog design case study"
 );
+const STATIONERY: Brief = creative!(
+    "Referências públicas para uma papelaria original.",
+    "stationery store school supplies product catalog shopping cart examples",
+    "accessible ecommerce stationery product filters and mobile shopping cart WCAG",
+    "stationery store design visual hierarchy typography product photography case study"
+);
 const BOOKSHOP: Brief = creative!(
     "Referências públicas para uma vitrine original de livraria.",
     "bookshop online book catalog genres examples",
@@ -309,7 +315,7 @@ fn technology(words: &[&str]) -> Option<(Brief, Brief)> {
     }
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     text.chars()
         .flat_map(char::to_lowercase)
         .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
@@ -459,6 +465,7 @@ fn choose_with_uncertainty(raw: &str, uncertain: bool) -> Option<Brief> {
     let storefront = has_any(&["ecommerce", "storefront"])
         || phrase(&["e", "commerce"])
         || phrase(&["online", "store"])
+        || (has_any(&["loja","papelaria"]) && has_any(&["carrinho","catalogo","ecommerce","papelaria"]) && (website || has_any(&["loja","carrinho"])))
         || phrase(&["loja", "virtual"])
         || phrase(&["loja", "online"])
         || phrase(&["vitrine", "digital"])
@@ -474,7 +481,9 @@ fn choose_with_uncertainty(raw: &str, uncertain: bool) -> Option<Brief> {
             return Some(CAFE);
         }
         if storefront {
-            return Some(if has_any(&["roupa", "roupas", "moda", "vestuario"]) {
+            return Some(if has_any(&["papelaria","stationery"]) {
+                STATIONERY
+            } else if has_any(&["roupa", "roupas", "moda", "vestuario"]) {
                 CLOTHING
             } else if has_any(&["livraria", "livros", "bookshop", "bookstore"]) {
                 BOOKSHOP
@@ -634,15 +643,25 @@ fn choose_with_uncertainty(raw: &str, uncertain: bool) -> Option<Brief> {
 /// Called only by the Auto route. `None` neither starts research nor changes
 /// the active Web mode. The caller still owns scope review and explicit veto.
 pub(crate) fn suggest(prompt: &str) -> Option<Plan> {
-    if let Some(picked) = choose(prompt) {
-        return Some(Plan::public(
-            picked.objective,
-            picked.questions,
-            picked.creative,
-            picked.timely,
-        ));
-    }
-    public_topic(prompt)
+    catalog_plan(prompt).or_else(|| public_topic(prompt))
+}
+
+/// No free-form topic, model reply, filename or conversation text can become a query.
+pub(crate) fn catalog_plan(prompt: &str) -> Option<Plan> {
+    let picked = choose(prompt)?;
+    Some(Plan::public(picked.objective, picked.questions, picked.creative, picked.timely))
+}
+
+/// Boundary check at turn activation: an unattended plan must carry the whole
+/// ordered query set of one compiled-in brief, not merely look like a public plan.
+pub(crate) fn catalog_queries(plan: &Plan) -> bool {
+    let Some(queries) = plan.public_queries() else { return false; };
+    [SITE, STORE, CAFE, CLOTHING, STATIONERY, BOOKSHOP, PORTFOLIO, DASHBOARD, INTERFACE,
+     SLIDES, EDITORIAL, BRAND, GRAPHIC, CREATIVE_VISUAL, RUST, PYTHON, NODE,
+     REACT, NEXT, SLINT, WCAG, VUE, VITE, OLLAMA, RUST_DOC, PYTHON_DOC,
+     NODE_DOC, REACT_DOC, NEXT_DOC, SLINT_DOC, WCAG_DOC, VUE_DOC, VITE_DOC,
+     OLLAMA_DOC].iter().any(|brief| queries.iter().map(String::as_str)
+        .eq(brief.questions.iter().map(|(_,query)|*query)))
 }
 
 fn public_topic(prompt: &str) -> Option<Plan> {
@@ -1036,7 +1055,7 @@ pub(crate) fn relevant_design(first_query: &str, page: &str) -> bool {
                     "kpi",
                     "kpis",
                 ]))
-    } else if q(STORE) || q(CLOTHING) || q(BOOKSHOP) {
+    } else if q(STORE) || q(CLOTHING) || q(BOOKSHOP) || q(STATIONERY) {
         store_signals()
             && (!q(CLOTHING)
                 || any(&[
@@ -1051,6 +1070,7 @@ pub(crate) fn relevant_design(first_query: &str, page: &str) -> bool {
                     "shirts",
                     "dress",
                 ]))
+            && (!q(STATIONERY) || any(&["stationery","notebooks","papelaria","cadernos","pencils","pens"]))
             && (!q(BOOKSHOP)
                 || any(&[
                     "livro",
@@ -1359,6 +1379,7 @@ mod tests {
         for (prompt, expected) in [
             ("Crie um site para a Cafeteria Zinco42", CAFE.objective),
             ("Monte uma loja virtual com um catálogo", STORE.objective),
+            ("Crie uma loja local de papelaria ZINCO42 com carrinho", STATIONERY.objective),
             (
                 "Faça uma landing page original para ZINCO42",
                 PORTFOLIO.objective,

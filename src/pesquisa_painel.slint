@@ -12,13 +12,14 @@ component PanelAction inherits Rectangle {
     in property <string> label;
     in property <string> a11y-label: root.label;
     callback invoked();
+    out property <bool> focused: keys.has-focus;
     public function focus-control() { keys.focus(); }
     forward-focus: keys;
 
     height: 27px;
     border-radius: 6px;
-    background: hit-area.has-hover ? #343a44 : #282d35;
-    border-color: #edb270;
+    background: hit-area.has-hover ? #303035 : #27272A;
+    border-color: #D4D4D8;
     border-width: keys.has-focus ? 1px : 0px;
     accessible-role: button;
     accessible-label: root.a11y-label;
@@ -29,7 +30,7 @@ component PanelAction inherits Rectangle {
         width: max(0px, parent.width - 12px);
         height: parent.height;
         text: root.label;
-        color: #f1f2f5;
+        color: #F4F4F5;
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -55,9 +56,10 @@ component PanelAction inherits Rectangle {
 component OperationRow inherits Rectangle {
     in property <ResearchStep> step;
     callback open-source(int);
+    callback source-focus(bool);
 
     min-width: 0px;
-    background: #22252b;
+    background: #1E1E22;
     border-radius: 7px;
 
     VerticalLayout {
@@ -66,7 +68,7 @@ component OperationRow inherits Rectangle {
         Text {
             min-width: 0px;
             text: root.step.title;
-            color: #f1f2f5;
+            color: #F4F4F5;
             font-size: 13px;
             font-weight: 620;
             wrap: word-wrap;
@@ -76,7 +78,7 @@ component OperationRow inherits Rectangle {
         if root.step.detail != "": Text {
             min-width: 0px;
             text: root.step.detail;
-            color: #aab2bf;
+            color: #A1A1AA;
             font-size: 12px;
             wrap: word-wrap;
             overflow: elide;
@@ -90,6 +92,7 @@ component OperationRow inherits Rectangle {
                 label: "Abrir fonte";
                 a11y-label: "Abrir fonte: " + root.step.title;
                 invoked => { root.open-source(root.step.source-index); }
+                changed focused => { root.source-focus(self.focused); }
             }
         }
     }
@@ -98,15 +101,17 @@ component OperationRow inherits Rectangle {
 export component ResearchPanel inherits Rectangle {
     in property <[ResearchStep]> entries;
     in property <bool> active;
+    in property <bool> modal: false;
     callback close-panel();
     callback open-source(int);
+    callback control-focus(int, bool);
 
     // The parent may call this after an explicit request to open the panel.
     // Changes in active status or arrivals of events do not steal keyboard focus.
     public function focus-panel() { collapse.focus-control(); }
-    forward-focus: panel-keys;
-    background: #1d2026;
-    border-color: #dbe3f01a;
+    forward-focus: collapse;
+    background: #18181B;
+    border-color: #27272A;
     border-width: 1px;
     border-radius: 9px;
     clip: true;
@@ -116,6 +121,8 @@ export component ResearchPanel inherits Rectangle {
     panel-keys := FocusScope {
         width: parent.width;
         height: parent.height;
+        focus-on-tab-navigation: !root.modal;
+        focus-on-click: !root.modal;
         key-pressed(event) => {
             if event.text == Key.Escape {
                 root.close-panel();
@@ -135,7 +142,7 @@ export component ResearchPanel inherits Rectangle {
                     text: "Operações de pesquisa";
                     font-size: 15px;
                     font-weight: 680;
-                    color: #f1f2f5;
+                    color: #F4F4F5;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -144,6 +151,7 @@ export component ResearchPanel inherits Rectangle {
                     label: "Recolher";
                     a11y-label: "Recolher operações de pesquisa";
                     invoked => { root.close-panel(); }
+                    changed focused => { root.control-focus(-1, self.focused); }
                 }
             }
             HorizontalLayout {
@@ -152,7 +160,7 @@ export component ResearchPanel inherits Rectangle {
                 if root.active: Rectangle {
                     width: 6px;
                     height: 6px;
-                    background: #edb270;
+                    background: #D4D4D8;
                     border-radius: 3px;
                 }
                 Text {
@@ -160,20 +168,20 @@ export component ResearchPanel inherits Rectangle {
                     horizontal-stretch: 1;
                     text: root.active ? "Pesquisa em andamento" : "Registro deste turno";
                     font-size: 11px;
-                    color: root.active ? #edb270 : #aab2bf;
+                    color: root.active ? #D4D4D8 : #A1A1AA;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
             Rectangle {
                 height: 1px;
-                background: #dbe3f01a;
+                background: #27272A;
             }
             if root.entries.length == 0: Text {
                 min-width: 0px;
                 text: root.active ? "Aguardando o primeiro registro." : "Nenhuma operação de pesquisa neste turno.";
                 font-size: 13px;
-                color: #aab2bf;
+                color: #A1A1AA;
                 wrap: word-wrap;
             }
             operations := ScrollView {
@@ -186,8 +194,9 @@ export component ResearchPanel inherits Rectangle {
                     alignment: start;
                     spacing: 6px;
                     padding-bottom: 3px;
-                    for entry in root.entries: OperationRow {
+                    for entry[row] in root.entries: OperationRow {
                         step: entry;
+                        source-focus(focused) => { root.control-focus(row, focused); }
                         open-source(index) => {
                             if index >= 0 { root.open-source(index); }
                         }

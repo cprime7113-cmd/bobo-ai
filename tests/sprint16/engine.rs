@@ -251,6 +251,64 @@ fn finished(result: Result<Outcome>) -> Result<String> {
 }
 
 #[test]
+fn s16_known_offset_rejection_allows_corrected_chunk_not_identical_retry() -> Result<()> {
+    let f = Fixture::new("known-offset-rejection")?;
+    let task = make_task(&f, 48)?;
+    fn incorrect(id: &str) -> Value {
+        action(id, "write_chunk", json!({"path":FILE,"offset":FIRST.len()+1,"text":LAST}))
+    }
+    let path = f.project.join(FINAL);
+    let mut docs = document_steps(&f);
+    // Replace the immediate second block with: wrong cursor, identical retry,
+    // then the same content at the independently reported, correct byte offset.
+    drop(docs.remove(3));
+    docs.splice(3..3, [
+        step(move |req| {
+            assert!(!path.exists()); // a draft is not a published result
+            assert!(!tool_result(req, "block-one").is_empty());
+            Ok(incorrect("bad-offset"))
+        }),
+        step(|req| {
+            let r: Value = serde_json::from_str(tool_result(req, "bad-offset"))?;
+            assert_eq!(r["codigo"], "offset_incorreto");
+            assert_eq!(r["rascunho_atual"]["status"], "draft");
+            assert_eq!(r["rascunho_atual"]["bytes"], FIRST.len());
+            assert_eq!(r["rascunho_atual"]["sha256"], format!("{:x}", Sha256::digest(FIRST.as_bytes())));
+            Ok(incorrect("same-offset"))
+        }),
+        step(|req| {
+            let r: Value = serde_json::from_str(tool_result(req, "same-offset"))?;
+            assert_eq!(r["codigo"], "repeticao_bloqueada");
+            Ok(action("block-two", "write_chunk",
+                json!({"path":FILE,"offset":FIRST.len(),"text":LAST})))
+        }),
+    ]);
+    let mut steps = vec![reply(plan())];
+    steps.extend(docs);
+    steps.push(step(|req| {
+        assert!(!tool_result(req, "publish").is_empty());
+        Ok(verify())
+    }));
+    steps.push(step(|req| {
+        assert!(!tool_result(req, "verify").is_empty());
+        Ok(text("stop", "Verifiquei o arquivo loja-fixture/index.html.", 16))
+    }));
+    let mock = Mock::start(steps)?;
+    let (outcome, trace) = run(&f, task, &mock, true)?;
+    let _ = mock.finish()?;
+    assert!(finished(outcome)?.contains(FINAL));
+    assert_eq!((trace.starts, trace.publishes), (1, 1));
+    assert!(trace.denied.is_empty());
+    assert_eq!(fs::read(f.project.join(FINAL))?, html().as_bytes());
+    assert_eq!(project_entries_checked(&f)?, [FILE]);
+    let saved = stored(&f)?.task;
+    assert_eq!(saved.phase, Phase::Completed);
+    assert_eq!(saved.artifacts.len(), 1);
+    assert!(!crate::task::continuity::blocks_new_effect(&saved, true));
+    Ok(())
+}
+
+#[test]
 fn s16_agent_retries_length_and_torn_batch_then_publishes_and_verifies() -> Result<()> {
     assert!(Budget::default().max_steps >= 48);
     let f = Fixture::new("after-site")?;
@@ -1150,3 +1208,73 @@ fn s16_stop_during_publication_review_discards_staged_body_without_writing_final
 
 #[path = "research_161.rs"]
 mod research_161;
+
+#[test]
+fn s16_delivery_quality_receipt_selects_actual_html_for_store_without_web_words() -> Result<()> {
+    let f = Fixture::new("quality-store")?;
+    let task = register(&f, "Crie uma loja de cadernos", 48)?;
+    let mut script = vec![step(|req| {
+        let system = req["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("Loja:"));
+        assert!(!wire::has_tool(req, "web_search"));
+        Ok(plan())
+    })];
+    script.extend(document_steps(&f));
+    script.push(reply(action("verify", "verify_project", json!({"paths":[FILE],"kind":"files"}))));
+    script.push(step(|req| {
+        let receipt: Value = serde_json::from_str(tool_result(req, "verify"))?;
+        assert_eq!(receipt["verified"], true);
+        assert!(receipt["limitations"].to_string().contains("não executa navegador"));
+        Ok(text("stop", "Apenas verificação estática.", 12))
+    }));
+    let mock=Mock::start(script)?;
+    let (outcome, trace) = run(&f, task, &mock, true)?;
+    mock.finish()?;
+    let report = finished(outcome)?;
+    assert!(report.contains("não executa navegador"));
+    assert_eq!((trace.starts,trace.publishes),(1,1));
+    assert!(trace.denied.is_empty());
+    Ok(())
+}
+
+#[test]
+fn s16_delivery_quality_real_chat_composes_only_for_artifact_not_for_question() -> Result<()> {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::{Duration,Instant};
+    let f=Fixture::new("quality-chat")?;
+    let listener=TcpListener::bind(("127.0.0.1",0))?;
+    listener.set_nonblocking(true)?;
+    let endpoint=format!("http://127.0.0.1:{}/v1",listener.local_addr()?.port());
+    let server=thread::spawn(move || -> Result<()> {
+        for (prompt,guide) in [("Crie uma loja de cadernos",true),("Como criar uma loja?",false)] {
+            let until=Instant::now()+Duration::from_secs(10);
+            let mut sock=loop { match listener.accept() {
+                Ok((sock,_))=>break sock,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && Instant::now()<until=>thread::sleep(Duration::from_millis(5)),
+                Err(e)=>return Err(e.into())
+            }};
+            sock.set_nonblocking(false)?;
+            sock.set_read_timeout(Some(Duration::from_secs(8)))?;
+            let req=wire::request(&mut sock)?;
+            let system=req["messages"][0]["content"].as_str().unwrap();
+            assert_eq!(req["stream"],true);
+            assert!(req.get("tools").is_none());
+            assert_eq!(req["messages"].as_array().unwrap().last().unwrap()["content"],prompt);
+            assert_eq!(system.contains("Qualidade da entrega:"),guide);
+            assert_eq!(system.contains("Loja:"),guide);
+            assert!(system.contains("sem dependências externas"));
+            let body="data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            write!(sock,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body)?;
+            sock.flush()?;
+        }
+        Ok(())
+    });
+    let (chat,_events)=wire::chat(&f,&endpoint)?;
+    for prompt in ["Crie uma loja de cadernos","Como criar uma loja?"] {
+        assert_eq!(chat.run(&[],prompt,false,&f.install,("Equilibrado","none"),false)?,"ok");
+    }
+    server.join().expect("quality mock")?;
+    assert!(wire::project_entries(&f.project)?.is_empty());
+    Ok(())
+}

@@ -196,6 +196,9 @@ fn profile_object(bytes: Option<&[u8]>) -> Result<Value> {
     Ok(value)
 }
 
+#[path = "memory_budget.rs"]
+pub(crate) mod memory_budget;
+
 fn managed_directory(root: &Path) -> Result<PathBuf> {
     let canonical = crate::chat::safe(root, ".")?;
     if !local_volume(&canonical) {
@@ -511,8 +514,7 @@ impl EngineProfile {
         Ok(json!({
             "service": "openai-compatible",
             "model": self.model(),
-            "has_models": !models.is_empty(),
-            "loaded": models.iter().any(|id| id == self.model()),
+            "loaded": !models.is_empty(),
             "status": "ok"
         }))
     }
@@ -603,12 +605,6 @@ pub fn label(v: &Value) -> String {
     } else if v["service"] == "openai-compatible" {
         if v["loaded"] == true {
             "Conectado".into()
-        } else if v["has_models"] == true {
-            if v["model"] == "" {
-                "Escolha o modelo".into()
-            } else {
-                "ID não listado".into()
-            }
         } else {
             "Sem modelos".into()
         }
@@ -849,11 +845,7 @@ impl Server {
         }
         if c.try_wait()?.is_none() {
             #[cfg(test)]
-            let helper = {
-                let panel = self.root.join("painel");
-                let current = panel.join("gume.exe");
-                if current.is_file() { current } else { panel.join("bobo-ai.exe") }
-            };
+            let helper = self.root.join("painel").join("gume.exe");
             #[cfg(not(test))]
             let helper = std::env::current_exe()?;
             let s = Command::new(helper)
@@ -1108,7 +1100,7 @@ mod tests {
     }
     #[test]
     fn engine_preferences_preserve_the_legacy_profile() {
-        let root = std::env::temp_dir().join(format!("bobo-engine-fixture-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-engine-fixture-{}", crate::stamp()));
         fs::create_dir(&root).unwrap();
         struct Temp(PathBuf);
         impl Drop for Temp {
@@ -1211,25 +1203,6 @@ mod tests {
     }
 
     #[test]
-    fn compatible_health_requires_the_selected_id() {
-        let list = r#"{"data":[{"id":"demo-v2"},{"id":"demo"}]}"#;
-        for (body, id, expected, status) in [
-            (list, "demo", true, "Conectado"),
-            (list, "Demo", false, "ID não listado"),
-            (list, "demo-v", false, "ID não listado"),
-            (list, "", false, "Escolha o modelo"),
-            (r#"{"data":[]}"#, "demo", false, "Sem modelos"),
-        ] {
-            let (mut profile, mock) = engine_mock("200 OK", String::new(), body);
-            profile.model = id.to_owned();
-            let health = profile.health().unwrap();
-            assert_eq!(health["loaded"], expected);
-            assert_eq!(label(&health), status);
-            mock.join().unwrap();
-        }
-    }
-
-    #[test]
     fn models_never_follow_redirect_or_expose_response_body() {
         use std::net::{Ipv4Addr, TcpListener};
         let target = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -1269,7 +1242,7 @@ mod tests {
     }
     #[test]
     fn config_candidate_cleanup_and_conflict() {
-        let dir = std::env::temp_dir().join(format!("bobo-candidate-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-candidate-{}", crate::stamp()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("config.json");
         fs::write(&path, b"original").unwrap();
@@ -1340,7 +1313,7 @@ mod tests {
     }
     #[test]
     fn refused_atomic_commit() {
-        let dir = std::env::temp_dir().join(format!("bobo-check-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-check-{}", crate::stamp()));
         fs::create_dir(&dir).unwrap();
         let p = dir.join("test");
         fs::write(&p, b"prior").unwrap();
@@ -1351,16 +1324,17 @@ mod tests {
     }
     #[test]
     fn portable_layout() {
-        let base = std::env::temp_dir().join(format!("bobo-layout-{}", crate::stamp()));
+        let base = std::env::temp_dir().join(format!("gume-layout-{}", crate::stamp()));
         for d in ["painel", "bin", "unbound-basalt-1.4"] {
             fs::create_dir_all(base.join(d)).unwrap()
         }
-        let exe = base.join("painel/bobo-ai.exe");
+        let exe = base.join("painel/gume.exe");
         assert!(installation(&exe).is_err());
         fs::write(base.join("bin/basalt.exe"), []).unwrap();
         fs::write(config(&base), "{}").unwrap();
         assert_eq!(installation(&exe).unwrap(), base);
-        assert_eq!(installation(&base.join("bobo-ai.exe")).unwrap(), base);
+        assert_eq!(installation(&base.join("gume.exe")).unwrap(), base);
+        assert_eq!(installation(&base.join("painel/bobo-ai.exe")).unwrap(), base);
         drop(pin_managed_installation(&base).unwrap());
         let alias = base.join("fixture-alias.exe");
         fs::hard_link(base.join("bin/basalt.exe"), &alias).unwrap();
@@ -1376,7 +1350,7 @@ mod tests {
     }
     #[test]
     fn history_roundtrip() {
-        let file = std::env::temp_dir().join(format!("bobo-{}.json", crate::stamp()));
+        let file = std::env::temp_dir().join(format!("gume-{}.json", crate::stamp()));
         for values in [
             vec!["Olá", "Tudo bem"],
             vec!["Olá", "Tudo bem", "2 + 3", "5"],

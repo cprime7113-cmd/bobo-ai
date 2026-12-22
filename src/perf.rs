@@ -387,7 +387,7 @@ mod tests {
     use super::*;
     #[test]
     fn memory_is_bounded_and_unchanged_notes_are_preserved() {
-        let root = std::env::temp_dir().join(format!("bobo-note-{}", stamp()));
+        let root = std::env::temp_dir().join(format!("gume-note-{}", stamp()));
         fs::create_dir_all(root.join("memorias")).unwrap();
         let path = memory(&root, &root);
         let note = format!("\u{feff}{} legado", "🦀".repeat(2000));
@@ -409,7 +409,7 @@ mod tests {
     }
     #[test]
     fn project_notes_round_trip() {
-        let d = std::env::temp_dir().join(format!("bobo-{}", stamp()));
+        let d = std::env::temp_dir().join(format!("gume-{}", stamp()));
         let path = memory(&d, Path::new("project-a"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         atomic(&path, b"Rust").unwrap();
@@ -485,7 +485,7 @@ mod tests {
     }
     #[test]
     fn monitor() {
-        let v = metrics(Path::new("fixture-metrics"));
+        let v = metrics(Path::new(r"D:\Basalt"));
         println!("{}", v.summary);
         assert!(v.ram.starts_with("RAM") && v.vram.starts_with("VRAM"));
         assert!(v.summary.contains(&v.ram) && v.summary.contains(&v.vram));

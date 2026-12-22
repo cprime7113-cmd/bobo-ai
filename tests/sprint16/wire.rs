@@ -154,6 +154,11 @@ pub struct Mock {
 }
 impl Mock {
     pub fn start(script: Vec<Step>) -> Result<Self> {
+        Self::start_for_alias("s16-mock", script)
+    }
+
+    pub fn start_for_alias(model_alias: &str, script: Vec<Step>) -> Result<Self> {
+        let model_alias = model_alias.to_owned();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
@@ -182,7 +187,7 @@ impl Mock {
                 stream.set_read_timeout(Some(DEADLINE))?;
                 stream.set_write_timeout(Some(DEADLINE))?;
                 let request = request(&mut stream)?;
-                assert_eq!(request["model"], "s16-mock");
+                assert_eq!(request["model"], model_alias.as_str());
                 assert_eq!(request["stream"], false);
                 assert!(
                     !request.to_string().contains(PRIVATE_REASONING),

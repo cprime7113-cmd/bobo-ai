@@ -233,6 +233,12 @@ enum Reply {
     Location(String),
     Body(String, String),
 }
+fn body_reply(data: &[u8], mime: String) -> Result<Reply> {
+    if data.contains(&0) {
+        return Err("Conte\u{00fa}do bin\u{00e1}rio ignorado".into());
+    }
+    Ok(Reply::Body(String::from_utf8_lossy(data).into_owned(), mime))
+}
 fn request(
     query: Option<&str>,
     t: &Target,
@@ -241,6 +247,11 @@ fn request(
     permit: Permit,
 ) -> Result<Reply> {
     let search = query.is_some();
+    // QA action smoke fails closed before DNS or WinHTTP (no model/GPU/network).
+    #[cfg(feature = "qa")]
+    if chat.session.web.no_public_transport.load(Ordering::Acquire) {
+        return Err(Unavailable("Teste isolado: transporte público desativado.".into()).into());
+    }
     check(chat, until)?;
     #[cfg(test)]
     {
@@ -255,7 +266,7 @@ fn request(
             let (body, mime) = entries
                 .get(&t.url)
                 .ok_or_else(|| Unavailable("Provedor de teste indisponível.".into()))?;
-            return Ok(Reply::Body(body.clone(), mime.clone()));
+            return body_reply(body.as_bytes(), mime.clone());
         }
     }
     let ip = resolve(t, chat, until)?;
@@ -397,6 +408,9 @@ fn request(
             .header(WINHTTP_QUERY_CONTENT_TYPE)
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if permit.catalog_only && !catalog_mime(&mime, search) {
+            return Err("Modo automático aceita somente documentos públicos de texto.".into());
+        }
         let mut data = Vec::new();
         loop {
             check(chat, until)?;
@@ -411,13 +425,7 @@ fn request(
             }
             data.extend_from_slice(std::slice::from_raw_parts(buf, got));
         }
-        if data.contains(&0) {
-            return Err("Conteúdo binário ignorado".into());
-        }
-        Ok(Reply::Body(
-            String::from_utf8_lossy(&data).into_owned(),
-            mime,
-        ))
+        body_reply(&data, mime)
     }
 }
 
@@ -471,6 +479,7 @@ pub(crate) fn research_tools() -> Vec<Value> {
 
 #[derive(Default)]
 struct Permissions {
+    catalog_only: bool,
     results: Vec<String>,
     allowed: std::collections::HashSet<String>,
     generation: u64,
@@ -488,6 +497,7 @@ impl Permissions {
 
 #[derive(Clone, Copy, Debug)]
 struct Permit {
+    catalog_only: bool,
     generation: u64,
     autonomous: bool,
 }
@@ -496,7 +506,7 @@ impl Permit {
     fn valid(self, permissions: &Permissions) -> bool {
         !permissions.network_locked
             && self.generation == permissions.generation
-            && self.autonomous == permissions.autonomous
+            && self.autonomous == permissions.autonomous && self.catalog_only == permissions.catalog_only
     }
 }
 
@@ -707,6 +717,8 @@ impl ResearchBudget {
 #[derive(Default, Clone)]
 pub struct Turn {
     root: Option<PathBuf>,
+    #[cfg(feature = "qa")]
+    no_public_transport: Arc<std::sync::atomic::AtomicBool>,
     permissions: Arc<Mutex<Permissions>>,
     research: Arc<Mutex<Option<ResearchBudget>>>,
     ledger: Arc<Mutex<research::Ledger>>,
@@ -730,6 +742,10 @@ struct OutboundFixture {
 }
 
 impl Turn {
+    #[cfg(feature = "qa")]
+    pub(crate) fn deny_fixture_public_network(&self) {
+        self.no_public_transport.store(true, Ordering::Release);
+    }
     pub fn new(root: PathBuf) -> Self {
         Self {
             root: Some(root),
@@ -787,6 +803,15 @@ impl Turn {
     }
 
     pub(crate) fn activate(&self, plan: research::Plan, level: InternetLevel) -> Result<()> {
+        self.activate_scoped(plan,level,false)
+    }
+    pub(crate) fn activate_catalog(&self,plan: research::Plan,level: InternetLevel) -> Result<()> {
+        if level!=InternetLevel::Fast || !crate::auto_policy::catalog_queries(&plan) {
+            return Err("Pesquisa sem revisão exige consultas fixas e orçamento rápido.".into());
+        }
+        self.activate_scoped(plan,level,true)
+    }
+    fn activate_scoped(&self, plan: research::Plan, level: InternetLevel, catalog_only:bool) -> Result<()> {
         if level == InternetLevel::Off {
             return Err("Ligue a Internet antes de autorizar pesquisa.".into());
         }
@@ -808,6 +833,7 @@ impl Turn {
             _ => {}
         }
         budget.get_or_insert_with(|| ResearchBudget::new(level));
+        permissions.catalog_only = catalog_only;
         permissions.public_queries = plan.public_queries();
         permissions.approved_reference = plan.approved_reference().map(|(url, _)| url);
         self.public_live
@@ -819,6 +845,14 @@ impl Turn {
 
     pub(crate) fn planned_queries(&self) -> Option<Vec<String>> {
         self.permissions.lock().unwrap().public_queries.clone()
+    }
+
+    pub(crate) fn public_chat_grant(&self) -> Option<(Vec<String>, u64)> {
+        let current = self.permissions.lock().unwrap();
+        if current.network_locked || !current.autonomous {
+            return None;
+        }
+        Some((current.public_queries.clone()?, current.generation))
     }
     pub(crate) fn public_network_active(&self) -> bool {
         self.public_live.load(Ordering::Acquire)
@@ -859,6 +893,7 @@ impl Turn {
     fn permit(&self) -> Permit {
         let p = self.permissions.lock().unwrap();
         Permit {
+            catalog_only: p.catalog_only,
             generation: p.generation,
             autonomous: p.autonomous,
         }
@@ -900,7 +935,7 @@ impl Turn {
         let mut state = self.permissions.lock().unwrap();
         *state = Permissions {
             generation: state.generation.wrapping_add(1),
-            network_locked: state.network_locked,
+            network_locked: state.network_locked || state.catalog_only,
             ..Permissions::default()
         };
     }
@@ -917,8 +952,9 @@ impl Turn {
     pub(crate) fn chat_sources(
         &self,
         opened: &std::collections::BTreeSet<String>,
+        grant_generation: u64,
     ) -> Vec<research::ChatSource> {
-        self.ledger.lock().unwrap().chat_sources(opened)
+        self.ledger.lock().unwrap().chat_sources(opened, grant_generation)
     }
 
     pub(crate) fn validate_citations(&self, answer: &str) -> String {
@@ -1043,7 +1079,8 @@ fn authorize(chat: &Chat, t: &Target, query: Option<&str>, permit: Permit) -> Re
                             target(u.as_str()).is_ok_and(|expected| expected.url == t.url)
                         })
                 }
-                None => p.allows_public_fetch(&t.url),
+                None => p.allows_public_fetch(&t.url)
+                    && (!permit.catalog_only || queries.first().is_some_and(|q| catalog_page(q, t))),
             };
             if !within_scope {
                 return Err(
@@ -1113,6 +1150,7 @@ struct WebContent {
     source: WebSource,
     date: Option<String>,
     version: Option<String>,
+    article: Option<crate::article_cards::ArticleRead>,
 }
 fn evidence(t: &Target, title: String, from_cache: bool, fetched_at: Option<u64>) -> WebSource {
     WebSource {
@@ -1188,6 +1226,7 @@ fn download(
                 ),
                 date: None,
                 version: None,
+                article: None,
                 text,
                 label: Some(format!("Cache local · coleta {date} · {}", t.url)),
             });
@@ -1198,7 +1237,17 @@ fn download(
         check(chat, Instant::now() + *remaining)?;
         match response.map_err(|e| Unavailable(e.to_string()))? {
             Reply::Body(body, mime) => {
+                if permit.catalog_only && !catalog_mime(&mime, query.is_some()) {
+                    return Err("O conteúdo não é um documento público de texto.".into());
+                }
                 let date = document.then(|| research::document_date(&body)).flatten();
+                let article = if document && query.is_none() && permit.autonomous
+                    && chat.session.web.planned_queries().is_some()
+                {
+                    markdown::article_read(&body, &mime, &t)
+                } else {
+                    None
+                };
                 let text = if document
                     && (mime.to_ascii_lowercase().contains("html")
                         || body
@@ -1234,11 +1283,18 @@ fn download(
                     source: evidence(&t, document_title(&text, &t), false, Some(collected)),
                     date,
                     version: None,
+                    article,
                     label: document.then(|| format!("Web · {}", t.url)),
                     text,
                 });
             }
-            Reply::Location(value) => t = redirect(&t, &value)?,
+            Reply::Location(value) => {
+                let dest = redirect(&t, &value)?;
+                if permit.catalog_only && dest.host != t.host {
+                    return Err("Redirecionamento para outro domínio fora da leitura automática.".into());
+                }
+                t = dest;
+            }
         }
     }
     Err(Unavailable("Limite de redirecionamentos atingido.".into()).into())
@@ -1352,6 +1408,31 @@ const SOURCES: [&str; 3] = [
     "https://lite.duckduckgo.com/lite/",
 ];
 
+// This extra policy is ONLY for unattended research. The provider's result is
+// a lead; it cannot register a host. Only app-owned publisher rules authorize
+// a document, and the turn still requires an exact result URL or curated URL.
+fn catalog_page(q: &str, t: &Target) -> bool {
+    if !t.secure || t.port != 443 || t.path.contains(['?', '%']) || crate::research::private_url(&t.url) { return false; }
+    if !t.path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'/'|b'-'|b'.'|b'_'|b'~')) { return false; }
+    let lower = t.path.to_ascii_lowercase();
+    if lower.split('/').any(|s| matches!(s,"auth"|"authorize"|"oauth"|"oauth2"|"login"|"log-in"|"signin"|"sign-in"|"signup"|"sign-up"|"accounts"|"account"|"myaccount"|"captcha"|"checkout"|"cart"|"pay"|"logout"|"register"|"api")) { return false; }
+    let last = lower.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if let Some((_, ext)) = last.rsplit_once('.') && !matches!(ext,"html"|"htm"|"xhtml"|"txt") && !ext.bytes().all(|b|b.is_ascii_digit()) {return false;}
+    if crate::auto_policy::primary(q,&t.url) || crate::auto_policy::design_reference(q)==Some(t.url.as_str()) {return true;}
+    let path=t.path.as_str();
+    match t.host.as_str() {
+        "developer.mozilla.org" => ["/en-US/docs/","/pt-BR/docs/"].iter().any(|s|path.starts_with(s)),
+        "www.w3.org" => ["/WAI/","/TR/"].iter().any(|s|path.starts_with(s)),
+        "design-system.service.gov.uk" => ["/components/","/patterns/","/styles/"].iter().any(|s|path.starts_with(s)),
+        "help.shopify.com" => ["/en/manual/","/pt-BR/manual/"].iter().any(|s|path.starts_with(s)),
+        _ => false,
+    }
+}
+fn catalog_mime(value:&str, search:bool)->bool {
+    let s=value.split(';').next().unwrap_or("").trim();
+    matches!(s,"text/html"|"application/xhtml+xml"|"text/plain")
+        || (search && matches!(s,"text/xml"|"application/xml"|"application/rss+xml"|"application/atom+xml"))
+}
 fn public_result_candidate(row: &Candidate) -> bool {
     target(&row.url).is_ok_and(|t| {
         let entry = t.host.split('.').next().unwrap_or("");
@@ -1388,6 +1469,7 @@ fn search_results(
     redacted: bool,
     candidates: Vec<Candidate>,
     limit: usize,
+    relevant: Option<&std::collections::HashSet<String>>,
 ) -> SearchOutput {
     let envelope = |items: Vec<Value>| {
         serde_json::json!({
@@ -1400,6 +1482,15 @@ fn search_results(
     let mut choices = Vec::new();
     let rows = rank(q, focus, candidates);
     let ranked = !rows.is_empty();
+    let rows = if let Some(relevant) = relevant {
+        let (mut preferred, mut fallback): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| relevant.contains(&row.candidate.url));
+        preferred.append(&mut fallback);
+        preferred
+    } else {
+        rows
+    };
     for row in rows {
         let candidate = row.candidate;
         let item = serde_json::json!({
@@ -1483,6 +1574,40 @@ fn gather_providers(
     Ok(collected)
 }
 
+// For design comparisons only: make the first read per qualified host available
+// before repeating a host. The same byte-bounded shortlist and URLs are kept;
+// this is a scheduling preference, not evidence of publisher independence.
+fn prioritize_comparison_hosts(choices: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut first = Vec::new();
+    let mut repeats = Vec::new();
+    for url in choices.drain(..) {
+        if target(&url)
+            .is_ok_and(|t| seen.insert(t.host.strip_prefix("www.").unwrap_or(&t.host).to_owned()))
+        {
+            first.push(url);
+        } else {
+            repeats.push(url);
+        }
+    }
+    first.append(&mut repeats);
+    *choices = first;
+}
+
+// Prefer a matching search card before byte-bounded rendering, without
+// discarding fallback leads. Page content is independently checked when opened.
+#[cfg(test)]
+fn prioritize_relevant_candidates(
+    candidates: Vec<Candidate>,
+    relevant: &std::collections::HashSet<String>,
+) -> Vec<Candidate> {
+    let (mut preferred, mut fallback): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|candidate| relevant.contains(&candidate.url));
+    preferred.append(&mut fallback);
+    preferred
+}
+
 fn search(
     chat: &Chat,
     q: &str,
@@ -1539,6 +1664,10 @@ fn search(
                     .map(|mut rows| {
                         if chat.session.web.public_network_active() {
                             rows.retain(public_result_candidate);
+                            if permit.catalog_only {
+                                let first=chat.session.web.planned_queries().and_then(|v|v.into_iter().next());
+                                rows.retain(|row| first.as_ref().is_some_and(|q| target(&row.url).is_ok_and(|t| catalog_page(q,&t))));
+                            }
                         }
                         rows
                     })
@@ -1566,7 +1695,9 @@ fn search(
             Err(e) => Err(e),
         }
     })?;
-    let candidates = if chat.session.web.creative_public_read() {
+    let mut comparison_ready = false;
+    let mut relevant_choices = std::collections::HashSet::new();
+    let candidates = if creative {
         if let Some(first) = chat
             .session
             .web
@@ -1583,7 +1714,15 @@ fn search(
                     )
                 })
                 .collect::<Vec<_>>();
+            relevant_choices.extend(
+                candidates
+                    .iter()
+                    .zip(&eligible)
+                    .filter(|(_, relevant)| **relevant)
+                    .map(|(candidate, _)| candidate.url.clone()),
+            );
             if eligible.iter().filter(|x| **x).count() >= 2 {
+                comparison_ready = true;
                 candidates
                     .into_iter()
                     .zip(eligible)
@@ -1599,7 +1738,11 @@ fn search(
     } else {
         candidates
     };
-    let output = search_results(q, focus, redacted, candidates, limit);
+    let relevant = (!relevant_choices.is_empty()).then_some(&relevant_choices);
+    let mut output = search_results(q, focus, redacted, candidates, limit, relevant);
+    if comparison_ready {
+        prioritize_comparison_hosts(&mut output.choices);
+    }
     if !output.ranked || output.choices.is_empty() {
         return Ok(None);
     }
@@ -1612,6 +1755,7 @@ fn search(
             source,
             date: None,
             version: None,
+            article: None,
         },
         output.choices,
     )))
@@ -2060,11 +2204,19 @@ fn execute_inner(chat: &Chat, name: &str, args: &Value) -> Result<String> {
         Turn::remember_locked(choices, &mut permissions);
         // Search results are leads only, never a citation or a source entry.
     } else if let Some(slice) = opened_slice {
-        web.ledger.lock().unwrap().open(
+        // Only the first accepted live HTML read in this exact approved grant
+        // can contribute article metadata; legacy cache/search/repo stay unset.
+        let article = if name == "web_fetch" && offset == 0 && permissions.public_queries.is_some() {
+            content.article.map(|page| (permit.generation, page))
+        } else {
+            None
+        };
+        web.ledger.lock().unwrap().open_with_article(
             content.source.clone(),
             &slice,
             content.date.as_deref(),
             content.version.as_deref(),
+            article,
         );
         if research::useful(&slice) && !research::private_url(&content.source.url) {
             web.panel_opened(&content.source);
@@ -2208,6 +2360,182 @@ mod tests {
         assert!(execute(&chat, "web_fetch", &serde_json::json!({"url":url})).is_err());
         assert_eq!(turn.fixture_outbound_attempts(), 1);
         Ok(())
+    }
+
+
+    #[test]
+    fn public_store_search_preserves_an_alternate_for_reading_not_for_citation() -> Result<()> {
+        let (mut c, _rx) = sample();
+        c.session.select_auto_research();
+        c.session.web = Turn::default();
+        let plan = crate::auto_policy::suggest("Crie um site de loja.").unwrap();
+        let query = plan.public_queries().unwrap().remove(0);
+        c.session.web.activate(plan, InternetLevel::Fast)?;
+        let mut url = ureq::get(SOURCES[0]).request_url()?.as_url().clone();
+        url.query_pairs_mut().append_pair("q", &query);
+        let sibling = "https://second.example.net/store";
+        let unopened = "https://first.example.org/p/0";
+        let mut leads = (0..9)
+            .map(|i| format!("https://first.example.org/p/{i}"))
+            .collect::<Vec<_>>();
+        leads.push(sibling.into());
+        let cards = leads.iter().map(|link| format!("<item><title>{query}</title><link>{link}</link><description>product catalog cart price</description></item>")).collect::<String>();
+        let rss = format!("<rss><channel>{cards}</channel></rss>");
+        let mut bodies = std::collections::BTreeMap::new();
+        bodies.insert(
+            target(url.as_str())?.url,
+            (rss, "application/rss+xml".to_owned()),
+        );
+        bodies.insert(sibling.to_owned(), ("<html><head><title>Product catalog</title></head><body><h1>Catalog and cart</h1><p>Our test store compares product shipping, materials and price by package size. Choose the catalog entry before adding an item to the cart.</p></body></html>".to_owned(),"text/html".to_owned()));
+        *c.session.web.fixture_outbound.bodies.lock().unwrap() = Some(bodies);
+        let _ = execute(&c, "web_search", &json!({"query":query,"focus":"geral"}))?;
+        let choices = c.session.web.public_read_choices(true, false);
+        assert_eq!(choices.first().map(String::as_str), Some(unopened));
+        assert_eq!(choices.get(1).map(String::as_str), Some(sibling));
+        assert!(
+            c.session.web.research_snapshot()["evidence"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let _ = execute(&c, "web_fetch", &json!({"url":sibling}))?;
+        let snapshot = c.session.web.research_snapshot();
+        let read = snapshot["evidence"].as_array().unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0]["url"], sibling);
+        assert!(
+            c.session
+                .web
+                .fixture_outbound
+                .traffic
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|s| s != unopened)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn creative_read_spends_second_attempt_on_alternative_to_binary_host() -> Result<()> {
+        let (mut c, _rx) = sample();
+        c.session.select_auto_research();
+        c.session.web = Turn::default();
+        let plan = crate::auto_policy::suggest("Crie um painel de indicadores.").unwrap();
+        let query = plan.public_queries().unwrap().remove(1);
+        c.session.web.activate(plan, InternetLevel::Fast)?;
+        let mut url = ureq::get(SOURCES[0]).request_url()?.as_url().clone();
+        url.query_pairs_mut().append_pair("q", &query);
+        let first = "https://central.example.org/download/1001";
+        let duplicate_host = "https://www.central.example.org/download/1002";
+        let reference = "https://guides.example.net/dashboard/";
+        let out_of_scope = "https://guides.example.net/private/";
+        let guide = "<html><head><title>Dashboard metrics</title></head><body><main><h1>Dashboard metrics and charts</h1><p>Filters connect the sales dataset to the table. Labels show date ranges and units next to each chart. This example includes a visible summary of the chosen view.</p></main></body></html>";
+        let mk = |title: &str, link: &str| {
+            format!(
+                "<item><title>{title}</title><link>{link}</link><description>dashboard metrics and charts</description></item>"
+            )
+        };
+        let rss = format!(
+            "<rss><channel>{}{}{}</channel></rss>",
+            mk(&query, first),
+            mk(&query, duplicate_host),
+            mk("Dashboard reference", reference)
+        );
+        let mut bodies = std::collections::BTreeMap::new();
+        bodies.insert(
+            target(url.as_str())?.url,
+            (rss, "application/rss+xml".into()),
+        );
+        for dest in [first, duplicate_host] {
+            bodies.insert(
+                dest.into(),
+                ("\0binario".into(), "application/octet-stream".into()),
+            );
+        }
+        bodies.insert(reference.into(), (guide.into(), "text/html".into()));
+        *c.session.web.fixture_outbound.bodies.lock().unwrap() = Some(bodies);
+        let found = execute(&c, "web_search", &json!({"query":query,"focus":"geral"}))?;
+        assert!(found.find(duplicate_host).unwrap() < found.find(reference).unwrap()); // lexical order unchanged
+        let choices = c.session.web.public_read_choices(true, false);
+        assert_eq!(choices, vec![first, reference, duplicate_host]);
+        let remaining = c.session.web.research_balance().unwrap().reads_remaining;
+        assert!(
+            c.session.web.research_snapshot()["evidence"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(execute(&c, "web_fetch", &json!({"url":out_of_scope})).is_err());
+        assert!(
+            execute(&c, "web_fetch", &json!({"url":choices[0]}))
+                .unwrap_err()
+                .to_string()
+                .contains("ignorado")
+        );
+        execute(&c, "web_fetch", &json!({"url":choices[1]}))?;
+        let data = c.session.web.research_snapshot();
+        let read = data["evidence"].as_array().unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0]["url"], reference);
+        assert_eq!(
+            c.session.web.research_balance().unwrap().reads_remaining,
+            remaining - 2
+        );
+        let sent = c.session.web.fixture_outbound.traffic.lock().unwrap();
+        assert_eq!(
+            sent.iter()
+                .filter(|u| [first, duplicate_host, reference, out_of_scope].contains(&u.as_str()))
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [first, reference]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relevant_creative_lead_is_prioritized_without_removing_fallbacks() {
+        let relevant = std::collections::HashSet::from(["https://guide.example/dashboard".to_owned()]);
+        let choices = vec![
+            "https://store.example/products".to_owned(),
+            "https://guide.example/dashboard".to_owned(),
+            "https://media.example/video".to_owned(),
+        ];
+        let prioritized = prioritize_relevant_candidates(
+            choices
+                .into_iter()
+                .map(|url| Candidate {
+                    title: url.clone(),
+                    url,
+                    snippet: String::new(),
+                })
+                .collect(),
+            &relevant,
+        );
+        let choices = prioritized.into_iter().map(|candidate| candidate.url).collect::<Vec<_>>();
+        assert_eq!(
+            choices,
+            [
+                "https://guide.example/dashboard",
+                "https://store.example/products",
+                "https://media.example/video",
+            ]
+        );
+    }
+
+    #[test]
+    fn preference_does_not_remove_download_paths_or_same_host_fallbacks() {
+        let paths = [
+            "https://www.postgresql.org/download/",
+            "https://postgresql.org/download/linux/",
+            "https://www.python.org/downloads/",
+        ];
+        let mut mixed = paths.map(String::from).to_vec();
+        prioritize_comparison_hosts(&mut mixed);
+        assert_eq!(mixed, [paths[0], paths[2], paths[1]]);
+        let mut only_host = paths[..2].iter().map(|s| s.to_string()).collect();
+        prioritize_comparison_hosts(&mut only_host);
+        assert_eq!(only_host, paths[..2]);
     }
 
     #[test]
@@ -2420,6 +2748,7 @@ mod tests {
             false,
             vec![sample()],
             bytes - wrap("").len(),
+            None,
         );
         assert_eq!(output.choices.len(), 1);
         assert!(serde_json::from_str::<Value>(&output.text)?.is_object());
@@ -2435,7 +2764,7 @@ mod tests {
             turn.begin(InternetLevel::Deep, false),
             Err(BudgetHit::Content)
         );
-        let empty = search_results("Rust", Focus::Docs, false, vec![sample()], 90);
+        let empty = search_results("Rust", Focus::Docs, false, vec![sample()], 90, None);
         assert!(empty.choices.is_empty());
         Ok(())
     }
@@ -2564,7 +2893,7 @@ mod tests {
             "https://10.0.0.1/a/b",
             "https://[::1]/a/b",
             "https://127.1/a/b",
-            "https://fixture-user@github.com/a/b",
+            "https://foo@github.com/a/b",
             "file:///a/b",
             "https://github.com/a/../b",
         ] {
@@ -2843,7 +3172,7 @@ mod tests {
     fn live_versioned_docs_cache() -> Result<()> {
         const URL: &str = "https://doc.rust-lang.org/1.85.0/std/option/enum.Option.html";
         let (mut c, rx) = sample();
-        let dir = std::env::temp_dir().join(format!("bobo-doc-cache-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-doc-cache-{}", crate::stamp()));
         std::fs::create_dir(&dir)?;
         c.session.web = Turn::new(dir.clone());
         c.session.internet(true);

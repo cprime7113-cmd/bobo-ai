@@ -345,6 +345,8 @@ pub(super) fn run(a: &App, mut state: State, explorer_mode: bool) -> Result<()> 
                     a.set_busy(false);
                     state.activities.history=vec![trail.clone()];
                     state.display(&a,None);
+                    // The new Details disclosure wraps the same independently collapsed trail.
+                    a.invoke_qa_set_details_fixture_open(true);
                     state.tick_activity(&a);
                 }
                 5 => {a.invoke_qa_s17_probe();}

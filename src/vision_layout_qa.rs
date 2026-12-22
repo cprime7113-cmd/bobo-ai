@@ -97,8 +97,8 @@ fn assert_case(a: &App, name: &str, active: bool, attached: bool) -> Result<Valu
         {
             return Err(format!("{name}: conteúdo de conversa cortado ou ausente: {b:?}").into());
         }
-    } else if !a.get_qa_prompt_centered() || a.get_turns().row_count() != 0 {
-        return Err(format!("{name}: compositor vazio deixou de centralizar.").into());
+    } else if !a.get_qa_home_screen() || !a.get_qa_composer_docked() || a.get_turns().row_count() != 0 {
+        return Err(format!("{name}: compositor vazio deixou de ficar no rodapé.").into());
     }
     Ok(
         json!({"case":name,"px":dims,"center":left+width/2.,"composer_width":width,

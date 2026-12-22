@@ -117,7 +117,7 @@ impl Selected {
         Attachment::from_bytes(&self.raw, region)
     }
 }
-fn decode_raster(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat)> {
+pub(crate) fn decode_raster(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat)> {
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return Err("Escolha um PNG ou JPEG com até 8 MiB.".into());
     }

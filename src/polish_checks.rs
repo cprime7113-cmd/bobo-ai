@@ -29,7 +29,7 @@ impl Fixture {
     fn new() -> Result<Self> {
         let temp = std::env::temp_dir().canonicalize()?;
         let root = temp.join(format!(
-            "bobo-polish-regression-{}-{}",
+            "gume-polish-regression-{}-{}",
             std::process::id(),
             crate::stamp()
         ));
@@ -55,7 +55,7 @@ impl Drop for Fixture {
                 .root
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("bobo-polish-regression-"))
+                .is_some_and(|name| name.starts_with("gume-polish-regression-"))
             && self
                 .root
                 .symlink_metadata()
@@ -67,30 +67,72 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn stop_before_registration_rejects_late_socket() -> Result<()> {
+fn early_stop_before_socket_registration_closes_peer_without_post() -> Result<()> {
+    let fixture = Fixture::new()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let client = std::net::TcpStream::connect(listener.local_addr()?)?;
-    let (mut peer, _) = listener.accept()?;
-    peer.set_read_timeout(Some(Duration::from_secs(2)))?;
-    let slot = Connection::default();
-    let cancel = AtomicBool::new(false);
-    cancel.store(true, Ordering::Release);
-    slot.stop();
-    assert!(slot.register(&client, &cancel).is_err());
-    assert!(slot.0.lock().unwrap().is_none());
-    // Keep the client alive so this checks shutdown, not socket drop.
-    match peer.read(&mut [0]) {
-        Ok(0) => Ok(()),
-        Err(e)
-            if matches!(
-                e.kind(),
-                ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
-            ) =>
-        {
-            Ok(())
+    let url = format!("http://127.0.0.1:{}/v1", listener.local_addr()?.port());
+    let profile = engine::EngineProfile::new(
+        engine::EngineKind::Custom,
+        Some(&url),
+        Some("fixture-local"),
+        None,
+    )?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let connection = Connection::default();
+    let chat = Chat {
+        session: Session {
+            engine: profile,
+            ..Session::default()
+        },
+        connection: connection.clone(),
+        detached: false,
+        folder: fixture.project.clone(),
+        tx: mpsc::channel().0,
+        cancel: cancel.clone(),
+    };
+    let reached = std::cell::Cell::new(false);
+    let completion = chat.completion_inner(
+        &json!({"model":"fixture-local", "messages":[]}),
+        || {
+            reached.set(true);
+            cancel.store(true, Ordering::Release);
+            connection.stop();
+        },
+    );
+    assert!(reached.get(), "fixture did not reach the connected, unregistered phase");
+    listener.set_nonblocking(true)?;
+    let until = Instant::now() + Duration::from_secs(1);
+    let (mut peer, remote) = loop {
+        match listener.accept() {
+            Ok(connection) => break connection,
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < until => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(format!("No connected loopback peer: {error}").into()),
         }
-        other => panic!("Expected EOF or reset after cancellation, got {other:?}"),
-    }
+    };
+    assert!(remote.ip().is_loopback());
+    peer.set_nonblocking(false)?;
+    peer.set_read_timeout(Some(Duration::from_millis(750)))?;
+    let slot_empty = connection.0.lock().unwrap().is_none();
+    let observed = peer.read(&mut [0_u8; 1]);
+    // Clear any retained socket in the negative baseline before asserting.
+    connection.stop();
+    let canceled = completion.err().is_some_and(|error| {
+        matches!(
+            error.downcast_ref::<super::task_runner::Stop>(),
+            Some(super::task_runner::Stop::Cancelled)
+        )
+    });
+    let peer_closed = matches!(&observed, Ok(0))
+        || matches!(&observed, Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted));
+    assert!(canceled, "expected cancellation before writing a POST");
+    assert!(
+        slot_empty && peer_closed,
+        "pre-register Stop left clone or peer open: slot_empty={slot_empty}, observed={observed:?}"
+    );
+    eprintln!("pre-register Stop: slot empty, peer closed with zero POST bytes");
+    Ok(())
 }
 
 #[test]
@@ -107,6 +149,7 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
     )?;
     let (stopped, wait_for_stop) = mpsc::channel();
     let (peer_done, peer_result) = mpsc::channel();
+    let retry_listener = listener.try_clone()?;
     let witness_peer = move || -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut socket = loop {
@@ -224,6 +267,7 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
         }
     }
     let was_active = connection.0.lock().unwrap().is_some();
+    let returned_before_stop = !matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty));
     let stop = Instant::now();
     cancel.store(true, Ordering::Release);
     connection.stop();
@@ -245,10 +289,18 @@ fn full_chat_turn_stops_after_visible_loopback_chunk() -> Result<()> {
         "The first visible response chunk was not emitted"
     );
     assert!(was_active, "Stop did not have an active socket to close");
+    assert!(!returned_before_stop, "Chat worker returned before Stop");
     assert!(slot_cleared, "Stop retained the active socket");
     let res = res.map_err(|error| format!("Chat worker did not return after Stop: {error}"))?;
     assert!(res.is_err(), "Partial result was incorrectly committed");
     peer.map_err(|error| format!("Mock peer did not finish after Stop: {error}"))??;
+    // The cloned Winsock listener must be explicitly nonblocking before
+    // asserting that a second connection is not waiting.
+    retry_listener.set_nonblocking(true)?;
+    assert!(
+        matches!(retry_listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
+        "Stop opened an extra loopback connection"
+    );
     eprintln!(
         "loopback Stop: confirmed visible chunk, closed peer, {} ms",
         stop_elapsed.as_millis()

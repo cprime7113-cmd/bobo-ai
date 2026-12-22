@@ -55,3 +55,6 @@ mcp_config*.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+!/Gume.ico
+!/Gume-caption.ico
+/inspect/target/

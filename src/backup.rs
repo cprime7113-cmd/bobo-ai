@@ -239,7 +239,7 @@ mod tests {
     use super::*;
     #[test]
     fn backup_rules() {
-        let tmp = std::env::temp_dir().join(format!("bobo-bak-{}", crate::stamp()));
+        let tmp = std::env::temp_dir().join(format!("gume-bak-{}", crate::stamp()));
         let src = tmp.join("proj");
         let dst = tmp.join("dest");
         fs::create_dir_all(src.join("target")).unwrap();

@@ -311,7 +311,7 @@ impl Manager {
         let cancelled = Arc::clone(&turn_cancel);
         let timeout = spec.timeout;
         let worker = match thread::Builder::new()
-            .name("bobo-job".into())
+            .name("gume-job".into())
             .spawn(move || {
                 let _guards = (folder, shell_guard, JobCloseOnUnwind(&had));
                 drive(child, &had, &cancelled, started, timeout);
@@ -454,7 +454,7 @@ fn reader(
     is_stderr: bool,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
-        .name("bobo-job-pipe".into())
+        .name("gume-job-pipe".into())
         .spawn(move || {
             let mut pipe = pipe;
             let mut buffer = [0u8; 8192];
@@ -638,7 +638,7 @@ fn open_system_shell(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-fn open_dir(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_dir(path: &Path) -> io::Result<fs::File> {
     let file = fs::OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -648,7 +648,7 @@ fn open_dir(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
-fn open_regular(path: &Path, read_only_lease: bool) -> io::Result<fs::File> {
+pub(crate) fn open_regular(path: &Path, read_only_lease: bool) -> io::Result<fs::File> {
     let state = fs::OpenOptions::new()
         .read(true)
         .share_mode(if read_only_lease {
@@ -662,14 +662,14 @@ fn open_regular(path: &Path, read_only_lease: bool) -> io::Result<fs::File> {
     Ok(state)
 }
 
-struct AnchoredRoot {
+pub(crate) struct AnchoredRoot {
     original: PathBuf,
     path: PathBuf,
     guards: Vec<fs::File>,
     id: Identity,
 }
 impl AnchoredRoot {
-    fn open(original: &Path) -> ExecutorResult<Self> {
+    pub(crate) fn open(original: &Path) -> ExecutorResult<Self> {
         if !original.is_absolute() {
             return Err(ExecutorError::Invalid(
                 "Selecione uma pasta local do projeto.",
@@ -727,7 +727,11 @@ impl AnchoredRoot {
         Ok(result)
     }
 
-    fn recheck(&self) -> ExecutorResult<()> {
+    pub(crate) fn scope(&self) -> (&Path, u32, u64) {
+        (&self.path, self.id.volume, self.id.file_index)
+    }
+
+    pub(crate) fn recheck(&self) -> ExecutorResult<()> {
         let opened = open_dir(&self.original)?;
         if self.original.canonicalize()? != self.path
             || identity(&opened, true)? != self.id
@@ -1241,7 +1245,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!(
-                "bobo-executor-{}-{}-{}",
+                "gume-executor-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

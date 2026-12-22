@@ -441,6 +441,12 @@ pub(crate) fn recover(root: &Path, mut saved: SavedTask) -> Result<SavedTask> {
     Ok(saved)
 }
 
+// Only call for an observed length or digest mismatch, not a read failure.
+fn artifact_changed_summary(task: &task::Task) -> String {
+    let summary = task::continuity::summary(task, task::continuity::Comparison::ArtifactChanged);
+    format!("Um artefato mudou. Retomada bloqueada, sem repetir gravações. Estado resumido (sem caminhos): {summary}")
+}
+
 pub(crate) fn resume(
     root: &Path,
     saved: &SavedTask,
@@ -448,6 +454,14 @@ pub(crate) fn resume(
     project: &Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<task::Task> {
+    // Cancellation must also abort legacy or read-only records with zero artifacts.
+    let check_cancel = || -> Result<()> {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Retomada cancelada durante a verificação.".into());
+        }
+        Ok(())
+    };
+    check_cancel()?;
     if saved.task.conversation != conversation
         || saved.task.project != safe(project, ".")?
         || saved.project_id != validate_project(&saved.task.project)?
@@ -472,8 +486,11 @@ pub(crate) fn resume(
             return Err("Um artefato não pode ser validado por privacidade.".into());
         }
         let file = windows::regular(&path)?;
-        if file.metadata()?.len() != artifact.bytes || artifact.bytes > 256 * 1024 * 1024 {
-            return Err("Um artefato já registrado mudou. Não vou repetir gravações.".into());
+        if artifact.bytes > 256 * 1024 * 1024 {
+            return Err("Artefato excede o limite da retomada. Não foi revalidado.".into());
+        }
+        if file.metadata()?.len() != artifact.bytes {
+            return Err(artifact_changed_summary(&saved.task).into());
         }
         let mut hash = Sha256::new();
         let mut limited = file.take(artifact.bytes.saturating_add(1));
@@ -493,9 +510,10 @@ pub(crate) fn resume(
         if size != artifact.bytes
             || !format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&artifact.sha256)
         {
-            return Err("Um artefato já registrado mudou. Não vou repetir gravações.".into());
+            return Err(artifact_changed_summary(&saved.task).into());
         }
     }
+    check_cancel()?;
     let mut task = saved.task.clone();
     // Never resume a process/tool from an activity summary; only its row.
     task.trail.interrupt_running(task::wall_ms());
@@ -510,7 +528,7 @@ mod tests {
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Result<Self> {
-            let root = std::env::temp_dir().join(format!("Bobo-S16-Store-{}", crate::stamp()));
+            let root = std::env::temp_dir().join(format!("Gume-S16-Store-{}", crate::stamp()));
             fs::create_dir(&root)?;
             fs::create_dir(root.join("historico"))?;
             fs::create_dir(root.join("workspace"))?;
@@ -549,7 +567,7 @@ mod tests {
     #[test]
     fn request_is_durable_redacted_and_reopened_as_interrupted() -> Result<()> {
         let fixture = Fixture::new()?;
-        let secret = concat!("sk-", "PUBLICATIONFIXTURE0123456789TEST");
+        let secret = "sk-FIXTURE-DRAFT-NOT-REAL";
         let (task, history) = fixture.task(&format!("Crie um site; token de teste {secret}"))?;
         register(&fixture.0, &task, &history)?;
         let path = path(&fixture.0, &task.conversation, &task.id)?;
@@ -582,7 +600,7 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("trail");
         assert!(task::Task::decode(legacy)?.trail.entries.is_empty());
 
-        let secret = concat!("sk-", "PUBLICATIONFIXTURE0123456789TEST");
+        let secret = "sk-FIXTURE-NOT-A-REAL-TOKEN";
         task.trail.entries.push(Entry {
             id: 7,
             sequence: 7,
@@ -730,6 +748,41 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "pergunta anterior");
         assert_eq!(fs::read(path)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn continuity_cancel_without_artifacts_or_disk_writes() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let (mut task, history) = fixture.task("Responder sobre Rust")?;
+        task.phase = task::Phase::Paused;
+        register(&fixture.0, &task, &history)?;
+        let p = path(&fixture.0,&task.conversation,&task.id)?;
+        let bytes = fs::read(&p)?;
+        let saved = load_latest(&fixture.0,&task.conversation)?.unwrap();
+        let error = resume(&fixture.0,&saved,&task.conversation,&task.project,&AtomicBool::new(true)).unwrap_err();
+        assert!(error.to_string().contains("Retomada cancelada"));
+        assert_eq!(bytes, fs::read(p)?);
+        Ok(())
+    }
+
+    #[test]
+    fn continuity_restart_detects_same_size_external_change_without_leaking_filename() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let (mut task, history) = fixture.task("Criar um site local")?;
+        let local = "CANARIO-ARQUIVO.html";
+        let path = task.project.join(local);
+        let before = b"<p>A</p>";
+        fs::write(&path, before)?;
+        task.artifacts.push(task::Artifact {path:local.into(), bytes: before.len() as u64, sha256:format!("{:x}",Sha256::digest(before))});
+        task.phase=task::Phase::Paused;
+        register(&fixture.0, &task, &history)?;
+        let reopened=load_latest(&fixture.0,&task.conversation)?.unwrap();
+        fs::write(&path, b"<p>B</p>")?;
+        let err=resume(&fixture.0,&reopened,&task.conversation,&task.project,&AtomicBool::new(false)).unwrap_err().to_string();
+        assert!(err.contains("divergencia_observada_na_retomada"));
+        assert!(!err.contains("CANARIO"));
+        assert_eq!(fs::read(path)?, b"<p>B</p>");
         Ok(())
     }
 }

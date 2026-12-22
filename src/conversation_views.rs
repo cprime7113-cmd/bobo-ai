@@ -9,6 +9,26 @@ use crate::{
 };
 use std::borrow::Cow;
 
+pub(crate) fn b4_milliseconds(value: Option<std::time::Duration>) -> String {
+    value.map_or_else(|| "indisponível".into(), |time|
+        format!("{:.1} ms", time.as_secs_f64() * 1000.0).replace('.', ","))
+}
+
+pub(crate) fn b4_legacy_telemetry(data: Option<&TurnTelemetry>) -> String {
+    let perf = data.map_or_else(
+        || "Tokens/s e duração registrada: indisponíveis".into(),
+        |turn| {
+            let estimation = if turn.estimated { " (estimados)" } else { " (relatados)" };
+            let rate = if turn.tokens > 0 && turn.generation_ms > 0 {
+                format!("{:.1}", turn.tokens as f64 * 1000.0 / turn.generation_ms as f64).replace('.', ",")
+            } else { "indisponíveis".into() };
+            format!("Tokens/s{estimation}: {rate} · duração registrada: {} ms", turn.elapsed_ms)
+        },
+    );
+    format!("{perf}\nRAM e VRAM deste turno: indisponíveis (sem amostra atribuível ao turno).")
+}
+
+
 pub(crate) struct Group<'a> {
     pub title: String,
     pub subtitle: String,

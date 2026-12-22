@@ -273,7 +273,7 @@ mod tests {
     impl Fixture {
         fn new() -> Result<Self> {
             let path = std::env::temp_dir().join(format!(
-                "bobo-explorer-{}-{}",
+                "gume-explorer-{}-{}",
                 std::process::id(),
                 crate::stamp()
             ));

@@ -1,6 +1,10 @@
 //! Pure search-result ranking and local privacy guard. No requests are sent here.
 use regex::Regex;
-use std::{cmp::Reverse, collections::HashSet, sync::LazyLock};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Focus {
@@ -179,7 +183,7 @@ fn terms(query: &str) -> Vec<String> {
 }
 
 pub(crate) fn rank(query: &str, focus: Focus, candidates: Vec<Candidate>) -> Vec<Ranked> {
-    let query_terms = terms(query);
+    let query_terms = terms(&crate::auto_policy::fold(query));
     let mut rows = Vec::new();
     for candidate in candidates {
         let Ok(request) = ureq::get(&candidate.url).request_url() else {
@@ -215,9 +219,9 @@ pub(crate) fn rank(query: &str, focus: Focus, candidates: Vec<Candidate>) -> Vec
                 .collect::<Vec<_>>(),
         );
 
-        let title: HashSet<_> = words(&candidate.title).collect();
-        let path_words: HashSet<_> = words(path).collect();
-        let snippet: HashSet<_> = words(&candidate.snippet).collect();
+        let title: HashSet<_> = words(&crate::auto_policy::fold(&candidate.title)).collect();
+        let path_words: HashSet<_> = words(&crate::auto_policy::fold(path)).collect();
+        let snippet: HashSet<_> = words(&crate::auto_policy::fold(&candidate.snippet)).collect();
         let mut coverage = 0;
         let mut relevance = 0;
         for term in &query_terms {
@@ -250,13 +254,45 @@ pub(crate) fn rank(query: &str, focus: Focus, candidates: Vec<Candidate>) -> Vec
             },
         ));
     }
-    // Preserve provider order on ties, and keep the strongest duplicate.
+    // Strongest duplicate wins. Only equally scored, relevant cards compete
+    // for publisher exposure; an unrelated host never jumps a stronger hit.
     rows.sort_by_key(|(score, _, _)| Reverse(*score));
     let mut seen = HashSet::new();
-    rows.into_iter()
-        .filter_map(|(_, key, row)| seen.insert(key).then_some(row))
-        .take(8)
-        .collect()
+    let mut ranked: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(score, key, row)| seen.insert(key).then_some((score, row)))
+        .collect();
+    let mut exposure: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    while out.len() < 8 && !ranked.is_empty() {
+        let score = ranked[0].0;
+        let index = if score.0 == 0 {
+            0 // No lexical signal: retain provider order.
+        } else {
+            ranked
+                .iter()
+                .take_while(|(s, _)| *s == score)
+                .enumerate()
+                .min_by_key(|(_, (_, r))| {
+                    exposure
+                        .get(r.domain.strip_prefix("www.").unwrap_or(&r.domain))
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .map_or(0, |(i, _)| i)
+        };
+        let (_, row) = ranked.remove(index);
+        *exposure
+            .entry(
+                row.domain
+                    .strip_prefix("www.")
+                    .unwrap_or(&row.domain)
+                    .to_owned(),
+            )
+            .or_default() += 1;
+        out.push(row);
+    }
+    out
 }
 
 pub(crate) struct SanitizedQuery {
@@ -391,6 +427,92 @@ mod tests {
         assert!(rows[1].candidate.url.contains("v=3"));
     }
 
+    #[test]
+    fn equal_relevant_cards_do_not_starve_other_hosts_before_the_cutoff() {
+        let mut rows: Vec<_> = (0..9)
+            .map(|i| {
+                item(
+                    "product catalog",
+                    &format!(
+                        "https://{}editorial.example/a{i}",
+                        if i % 2 == 0 { "www." } else { "" }
+                    ),
+                    "",
+                )
+            })
+            .collect();
+        rows.push(item(
+            "product catalog",
+            "https://second.example/catalog",
+            "",
+        ));
+        rows.push(item("product catalog", "https://third.example/catalog", ""));
+        rows.push(item(
+            "nothing relevant",
+            "https://unrelated.example/page",
+            "",
+        ));
+        let ranked = rank("product catalog", Focus::General, rows);
+        assert_eq!(ranked.len(), 8);
+        assert!(ranked[0].candidate.url.ends_with("/a0"));
+        assert_eq!(ranked[1].domain, "second.example");
+        assert_eq!(ranked[2].domain, "third.example");
+        assert!(!ranked.iter().any(|r| r.domain == "unrelated.example"));
+        assert!(ranked[3].candidate.url.ends_with("/a1"));
+    }
+
+    #[test]
+    fn diversity_never_buys_a_lower_tier_or_changes_zero_hit_ties() {
+        let mut rows = vec![
+            item("alpha beta", "https://a.example/1", ""),
+            item("alpha beta", "https://www.a.example/2", ""),
+            item("alpha", "https://b.example/b", ""),
+        ];
+        rows.push(item("other", "https://d.example/c", ""));
+        let a = rank("alpha beta", Focus::General, rows);
+        assert!(a[1].candidate.url.ends_with("/2"));
+        assert_eq!(a[2].domain, "b.example");
+        let b = rank(
+            "semantics",
+            Focus::General,
+            vec![
+                item("x", "https://a.example/x", ""),
+                item("y", "https://a.example/y", ""),
+                item("z", "https://b.example/z", ""),
+            ],
+        );
+        assert_eq!(
+            b.iter()
+                .map(|r| r.candidate.title.as_str())
+                .collect::<Vec<_>>(),
+            ["x", "y", "z"]
+        );
+    }
+
+    #[test]
+    fn portuguese_accents_only_affect_local_matching() {
+        for q in [
+            "catalogo de cafe",
+            "cat\u{00e1}logo de caf\u{00e9}",
+            "cata\u{0301}logo de cafe\u{0301}",
+        ] {
+            let rows = rank(
+                q,
+                Focus::General,
+                vec![
+                    item("Cafe", "https://first.example/page", ""),
+                    item(
+                        "Cat\u{00e1}logo de caf\u{00e9}",
+                        "https://second.example/page",
+                        "",
+                    ),
+                ],
+            );
+            assert_eq!(rows[0].domain, "second.example");
+            assert_eq!(rows[0].candidate.title, "Cat\u{00e1}logo de caf\u{00e9}");
+            assert_eq!(sanitize_query(q).text, q);
+        }
+    }
     #[test]
     fn redacts_sensitive_text_and_preserves_useful_query() {
         let result = sanitize_query(

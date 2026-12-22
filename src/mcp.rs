@@ -665,7 +665,7 @@ where
     let pipe = Arc::new(Pipe::new(tx, process, lease));
     let reader_pipe = Arc::downgrade(&pipe);
     thread::Builder::new()
-        .name("bobo-mcp-reader".into())
+        .name("gume-mcp-reader".into())
         .spawn(move || {
             let mut reader = BufReader::new(reader);
             while let Ok(value) = read_frame(&mut reader) {
@@ -691,7 +691,7 @@ where
         })?;
     let writer_pipe = Arc::downgrade(&pipe);
     thread::Builder::new()
-        .name("bobo-mcp-writer".into())
+        .name("gume-mcp-writer".into())
         .spawn(move || write_frames(outgoing, writer, &writer_pipe))?;
     Ok(Client { pipe, rx, next: 1 })
 }
@@ -1383,7 +1383,7 @@ mod fixture {
         pub(super) fn new() -> Result<Self> {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let root = env::temp_dir().join(format!(
-                "bobo-mcp-{}-{}-{}",
+                "gume-mcp-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
@@ -1433,7 +1433,7 @@ mod fixture {
             "initialize" => json!({
                 "protocolVersion":PROTOCOL,
                 "capabilities":{"tools":{}},
-                "serverInfo":{"name":"bobo-benign-fixture","version":"1"}
+                "serverInfo":{"name":"gume-benign-fixture","version":"1"}
             }),
             "notifications/initialized" => return None,
             "tools/list" => {

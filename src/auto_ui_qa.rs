@@ -1,6 +1,7 @@
 //! Hidden action-level smoke. No OS input, no network provider, no production model.
 use crate::{App, InternetLevel, Result, Review, State, engine};
 use serde_json::{Value, json};
+use slint::{ComponentHandle, platform::{Key, WindowEvent}};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
@@ -284,6 +285,76 @@ fn without_web(
     }))
 }
 
+fn settings_key(a: &App, key: Key, reverse: bool) {
+    let text: slint::SharedString = char::from(key).to_string().into();
+    let shift = || char::from(Key::Shift).to_string().into();
+    let w = a.window();
+    if reverse {
+        w.dispatch_event(WindowEvent::KeyPressed { text: shift() });
+    }
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+    if reverse {
+        w.dispatch_event(WindowEvent::KeyReleased { text: shift() });
+    }
+}
+
+fn settings_focus(a: &App, state: &mut State) -> Result<Value> {
+    setup(a, state, false)?;
+    let old_missing = a.get_missing();
+    a.set_missing(false);
+    a.window().set_size(slint::LogicalSize::new(760., 560.));
+    let (tx, rx) = std::sync::mpsc::channel();
+    a.on_action(move |op| { let _ = tx.send(op); });
+    crate::sprint17_smoke::dispatch_click(a, a.invoke_qa_settings_gear_x(), a.invoke_qa_settings_gear_y())?;
+    let action = rx.try_recv()?;
+    check(action == "settings-hub", "A engrenagem não abriu Configurações.")?;
+    state.action(a, &action)?;
+    slint::platform::update_timers_and_animations();
+    check(a.get_qa_settings_focus() == 0, "Ao abrir, o foco deve estar em Voltar.")?;
+    for (reverse, expected) in [(false, &[1, 2, 3, 4, 0][..]), (true, &[4, 3, 2, 1, 0][..])] {
+        for &index in expected {
+            settings_key(a, Key::Tab, reverse);
+            check(a.get_qa_settings_focus() == index, "O ciclo de foco escapou do modal ou pulou controle ativo.")?;
+        }
+    }
+    a.set_busy(true);
+    for reverse in [false,true] {
+        settings_key(a, Key::Tab, reverse);
+        check(a.get_qa_settings_focus() == 2, "A atividade continua acessível durante o turno.")?;
+        settings_key(a, Key::Tab, reverse);
+        check(a.get_qa_settings_focus() == 0, "Tab deve ignorar os três controles desativados.")?;
+    }
+    a.set_busy(false);
+    a.set_missing(old_missing);
+    settings_key(a, Key::Escape, false);
+    let action = rx.try_recv()?;
+    check(action == "settings-close", "Escape não pediu fechamento de Configurações.")?;
+    state.action(a, &action)?;
+    slint::platform::update_timers_and_animations();
+    check(a.get_page()==0 && a.get_qa_settings_gear_focused() && !state.session.catalog_research(),
+          "Escape não restaurou foco à engrenagem ou ativou a pesquisa.")?;
+    settings_key(a, Key::Return, false); // Reopen from the restored gear.
+    let action = rx.try_recv()?;
+    check(action == "settings-hub", "A engrenagem não reabriu pelo teclado.")?;
+    state.action(a, &action)?;
+    slint::platform::update_timers_and_animations();
+    a.set_research_panel_open(false);
+    settings_key(a, Key::Tab, false);
+    settings_key(a, Key::Tab, false);
+    settings_key(a, Key::Return, false);
+    for expected in ["settings-close","research-panel-toggle"] {
+        let action=rx.try_recv()?;
+        check(action==expected, "Atividade não abriu só a trilha de pesquisa.")?;
+        state.action(a,&action)?;
+    }
+    check(a.get_page()==0 && a.get_research_panel_open() && !state.session.online()
+        && !a.get_working(),"Abrir atividade iniciou trabalho ou não mostrou a trilha.")?;
+    state.action(a,"research-panel-close")?;
+    Ok(json!({"entry":"gear", "initial":"back", "tab":[1,2,3,4,0], "shift_tab":[4,3,2,1,0],
+              "disabled_skipped":true,"escape_restored_gear":true,"activity_without_network":true}))
+}
+
 pub(crate) fn run(a: &App, mut state: State) -> Result<()> {
     // Existing CLI root guard is repeated here to protect accidental direct callers.
     let captures = state.root.join("captures").canonicalize()?;
@@ -343,6 +414,43 @@ pub(crate) fn run(a: &App, mut state: State) -> Result<()> {
                 without_web(a, &mut state, &listener, prompt, mode, uncertain)?;
         }
         rows.push(json!({"case":"research-panel-current-turn","result":crate::research_panel_qa::run(a,&mut state)?}));
+        rows.push(json!({"case":"settings-keyboard-modal","result":settings_focus(a,&mut state)?}));
+        // Real Settings -> Send -> Settings action path. Production network is
+        // disabled before DNS in this disposable QA app, including worker races.
+        for agent in [false,true] {
+            setup(a,&mut state,agent)?;
+            check(state.testing,"QA descartável obrigatória")?;
+            state.action(a,"settings-public-toggle")?;
+            check(!state.session.catalog_research(),"Ativou fora das configurações")?;
+            state.action(a,"settings-hub")?;
+            check(a.get_page()==31,"Painel de configurações não abriu")?;
+            state.action(a,"settings-public-toggle")?;
+            check(a.get_internet_level()==4 && state.session.catalog_research() && !state.session.online() && !state.session.enabled(),"Ativação não foi exclusiva de pesquisa")?;
+            if !agent {
+                for (width,height) in [(760.,575.),(540.,440.)] {
+                    a.window().set_size(slint::LogicalSize::new(width,height));
+                    crate::snapshot(a,&format!("settings-public-{}x{}.png",width as u32,height as u32))?;
+                }
+            }
+            state.action(a,"reject")?; // Same action dispatched by Escape.
+            send(a,&mut state,VERSION)?;
+            check(a.get_page()==0 && !a.get_research_review() && a.get_working() && a.get_task_research_active()
+                && state.worker.is_some() && !state.session.web.research_snapshot()["plan"].is_null(),
+                "Envio do catálogo não iniciou sem modal")?;
+            state.action(a,"settings-hub")?;
+            state.action(a,"settings-public-toggle")?;
+            check(!state.session.catalog_research() && !state.session.online() && !state.session.web.public_network_active() && a.get_internet_level()==0,"Desligar não revogou o turno")?;
+            state.action(a,"settings-close")?;
+            state.action(a,"stop")?;
+            let deadline=Instant::now()+Duration::from_secs(12);
+            while a.get_working() && Instant::now()<deadline {
+                let event=state.worker.as_ref().ok_or("Worker ausente")?.recv_timeout(Duration::from_secs(6))?;
+                state.on(a,event)?;
+            }
+            check(!a.get_working(),"O turno não encerrou após Parar")?;
+            rows.push(json!({"case":"public-settings-catalog-send-revoke","agent":agent,"no_scope_modal":true,
+                "outbound_transport":"denied before DNS (QA)","revoked_during_turn":true}));
+        }
         Ok(())
     })();
     fs::write(
@@ -350,7 +458,7 @@ pub(crate) fn run(a: &App, mut state: State) -> Result<()> {
         serde_json::to_vec_pretty(&json!({
             "schema":1, "ok":result.is_ok(),
             "error":result.as_ref().err().map(ToString::to_string),
-            "scope":"Ações reais do App em janela não mostrada; somente revisão, recusa, veto e envio offline. Nenhuma busca aprovada ou provedor real.",
+            "scope":"Ações do App e teclado em fixture: revisão, veto, envio local, foco em Configurações e consulta de catálogo sem acesso a provedor público.",
             "cases":rows,
         }))?,
     )?;

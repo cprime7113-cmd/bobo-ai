@@ -91,6 +91,7 @@ pub(crate) fn open_public_url(url: &str) -> crate::Result<()> {
     Ok(())
 }
 
+// The legacy message window and mutex keep older launchers single-instance.
 fn name() -> Vec<u16> {
     wide("BoboAI.Rust.Window.1")
 }

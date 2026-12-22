@@ -35,6 +35,7 @@ struct Inner {
     root: PathBuf,
     files: BTreeMap<PathBuf, Arc<Indexed>>,
     last: String,
+    last_paths: Vec<PathBuf>,
 }
 
 pub(crate) struct MapReport {
@@ -816,9 +817,9 @@ fn render(
     let omitted_symbols = total_symbols - shown_symbols;
     let suffix = if partial { " Varredura parcial." } else { "" };
     let footer =
-        format!("\nOmitidos: {omitted_files} arquivos, {omitted_symbols} simbolos.{suffix}\n");
+        format!("Mapa: {shown_files}/{} arquivos. Omitidos: {omitted_files} arquivos, {omitted_symbols} simbolos.{suffix}\n",files.len());
     if output.len() + footer.len() <= max_bytes {
-        output.push_str(&footer);
+        output.insert_str(0,&footer);
     }
     (output, total_symbols)
 }
@@ -934,6 +935,7 @@ impl Cache {
         if cache.files.len() + files > MAX_FILES {
             cache.files.clear();
         }
+        cache.last_paths = walk.files.iter().map(|(path, _)| path.clone()).collect();
         cache.files.extend(walk.files);
         cache.last = format!(
             "Mapa: {files} arquivos, {symbols} simbolos em {elapsed_ms} ms ({} reaproveitados).",
@@ -945,6 +947,51 @@ impl Cache {
             symbols,
             elapsed_ms,
         })
+    }
+
+    // Only the last successful map. Names are hints, never proof of a binding.
+    pub(crate) fn audit_targets(&self, root: &Path, names: &[String]) -> Vec<(String, String, usize)> {
+        let Ok(cache) = self.inner.try_lock() else { return vec![] };
+        if cache.root != root || names.is_empty() { return vec![]; }
+        let mut hits = BTreeMap::<&str, Vec<_>>::new();
+        for name in names.iter().take(48) {
+            hits.entry(name).or_default();
+        }
+        for path in &cache.last_paths {
+            let Some(file) = cache.files.get(path) else { continue };
+            for symbol in &file.data.symbols {
+                if let Some(items) = hits.get_mut(symbol.name.as_str())
+                    && items.len() < 2
+                {
+                    items.push((path, symbol.line));
+                }
+            }
+        }
+        names.iter().take(48).filter_map(|name| {
+            let [(path, line)] = hits.get(name.as_str())?.as_slice() else { return None };
+            Some((name.clone(), display_path(path), *line))
+        }).collect()
+    }
+
+    // Reuse the existing lexical index. No additional filesystem read.
+    pub(crate) fn audit_references(&self, root: &Path, seen: &[(String,String,usize)]) -> Vec<(String,String)> {
+        let Ok(cache) = self.inner.try_lock() else { return vec![] };
+        if cache.root != root { return vec![]; }
+        let mut refs = vec![];
+        for (name, origin, _) in seen.iter().take(16) {
+            let key = reference_key(name);
+            let mut matches = cache.last_paths.iter().filter(|path| {
+                cache.files.get(*path).is_some_and(|file| file.data.refs.contains(&key))
+            }).map(|path| display_path(path)).filter(|path| path != origin && path.len() <= 180)
+                .take(5).collect::<Vec<_>>();
+            if matches.len() > 4 { continue; }
+            matches.sort();
+            for path in matches {
+                refs.push((name.clone(), path));
+                if refs.len() == 6 { return refs; }
+            }
+        }
+        refs
     }
 
     pub(crate) fn status(&self) -> String {
@@ -1027,7 +1074,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let p = std::env::temp_dir().join(format!(
-                "bobo-map-{}-{}",
+                "gume-map-{}-{}",
                 std::process::id(),
                 crate::stamp()
             ));
@@ -1040,6 +1087,28 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn audit_targets_only_unique_names_in_last_map() {
+        let t = Temp::new();
+        let root = chat::safe(&t.0, ".").unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        fs::write(root.join("main.rs"), "fn shared_name() { resolve_mode(); }").unwrap();
+        fs::write(root.join("sub/lib.rs"), "fn shared_name() {}\nfn resolve_mode() {}").unwrap();
+        let cache = Cache::default();
+        let stop = AtomicBool::new(false);
+        let names = ["shared_name".to_owned(), "resolve_mode".to_owned()];
+        cache.map(&root, ".", None, 2000, &stop).unwrap();
+        assert_eq!(cache.audit_targets(&root, &names), [("resolve_mode".into(), "sub/lib.rs".into(), 2)]);
+        let targets = cache.audit_targets(&root, &names);
+        assert_eq!(cache.audit_references(&root, &targets), [("resolve_mode".into(), "main.rs".into())]);
+        assert!(cache.audit_references(&root.join("sub"), &targets).is_empty());
+        assert!(cache.audit_targets(&root.join("sub"), &names).is_empty());
+        fs::write(root.join("sub/lib.rs"), "fn alternate() {}").unwrap();
+        cache.map(&root, "sub", None, 2000, &stop).unwrap();
+        assert!(cache.audit_targets(&root, &names).is_empty());
+        assert!(cache.audit_references(&root, &targets).is_empty());
     }
 
     #[test]
@@ -1124,8 +1193,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "read-only smoke against the Bobo checkout"]
-    fn live_repo_map_bobo() {
+    #[ignore = "read-only smoke against the Gume checkout"]
+    fn live_repo_map_gume() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let cancel = AtomicBool::new(false);
         let cache = Cache::default();
@@ -1147,7 +1216,7 @@ mod tests {
                 .contains(&format!("[L{line}] export component App"))
         );
         eprintln!(
-            "Bobo: {} arquivos, {} simbolos, {} ms",
+            "Gume: {} arquivos, {} simbolos, {} ms",
             got.files, got.symbols, got.elapsed_ms
         );
     }

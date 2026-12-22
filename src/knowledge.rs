@@ -567,7 +567,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!(
-                "bobo-kb-fixture-{}-{}",
+                "gume-kb-fixture-{}-{}",
                 std::process::id(),
                 crate::stamp()
             ));

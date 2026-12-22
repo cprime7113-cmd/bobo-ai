@@ -14,7 +14,7 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     mem::{offset_of, size_of},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         LazyLock,
         atomic::{AtomicBool, Ordering},
@@ -47,6 +47,7 @@ pub(crate) struct Artifact {
 }
 
 pub(crate) struct Outcome {
+    pub frames: Vec<String>,
     pub value: Value,
     pub workdir: Option<String>,
     pub artifact: Option<Artifact>,
@@ -57,6 +58,7 @@ impl Outcome {
     fn only(value: Value) -> Self {
         Self {
             value,
+            frames: vec![],
             workdir: None,
             artifact: None,
             verified: None,
@@ -533,6 +535,10 @@ impl Stage {
     }
 
     fn save(&self) -> Result<()> {
+        #[cfg(test)]
+        if let Some(error) = fail_stage_save(&self.file) {
+            return Err(error.into());
+        }
         validate_stage(&self.value)?;
         let bytes = serde_json::to_vec(&self.value)?;
         if bytes.len() > MAX_STAGE {
@@ -796,8 +802,59 @@ fn validate_stage(value: &Value) -> Result<()> {
             if !body.is_empty() {
                 return Err("Recibo de publicação contém dados inesperados.".into());
             }
+            if !entry["file_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+            {
+                return Err("Recibo de publicação sem identidade de arquivo.".into());
+            }
         } else if body.len() != len || hash(body.as_bytes()) != digest {
             return Err("Comprimento ou SHA-256 do rascunho mudou.".into());
+        }
+        let approved = &entry["approved_edit"];
+        if !approved.is_null() {
+            if phase != PHASE_DONE {
+                return Err("Registro de edição aprovada fora de publicação confirmada.".into());
+            }
+            if approved.as_object().is_none() {
+                return Err("Registro de edição aprovada inválido.".into());
+            }
+            if approved["task"].as_str() != value["task"].as_str()
+                || approved["project"].as_str() != value["project"].as_str()
+                || approved["path"].as_str() != Some(path)
+                || approved["workspace"].is_null()
+                    && value["workspace"]["name"].is_string()
+                || approved["workspace"].is_string()
+                    && approved["workspace"].as_str() != value["workspace"]["name"].as_str()
+                || !approved["workspace"].is_string() && !approved["workspace"].is_null()
+                || approved["checkpoint"]
+                    .as_str()
+                    .is_none_or(|id| !checkpoint::valid_turn_id(id))
+                || approved["file_id"].as_str() != entry["file_id"].as_str()
+            {
+                return Err("Registro de edição aprovada diverge do recibo publicado.".into());
+            }
+            let before_sha = approved["before"]["sha256"]
+                .as_str()
+                .filter(|s| hex64(s))
+                .ok_or("Edição aprovada sem SHA-256 anterior.")?;
+            let before_len = integer(&approved["before"]["bytes"])
+                .filter(|n| *n <= MAX_FILE)
+                .ok_or("Edição aprovada sem tamanho anterior.")?;
+            let after_sha = approved["after"]["sha256"]
+                .as_str()
+                .filter(|s| hex64(s))
+                .ok_or("Edição aprovada sem SHA-256 posterior.")?;
+            let after_len = integer(&approved["after"]["bytes"])
+                .filter(|n| *n <= MAX_FILE)
+                .ok_or("Edição aprovada sem tamanho posterior.")?;
+            if after_sha != digest
+                || after_len != len
+                || before_sha == after_sha
+                || before_len > MAX_FILE
+            {
+                return Err("Cadeia da edição aprovada diverge do recibo publicado.".into());
+            }
         }
         if !entry["expected"].is_null()
             && !integer(&entry["expected"]).is_some_and(|n| n >= len && n <= MAX_FILE)
@@ -975,10 +1032,54 @@ fn begin(ctx: &Context<'_>, path: &str, expected: Option<usize>) -> Result<Outco
     Ok(out)
 }
 
+// Only constructed in chunk's pre-mutation cursor check. Copied strings from errors,
+// model-supplied status, and a generic I/O failure must never certify a safe retry.
+#[derive(Debug)]
+pub(crate) struct DraftOffsetMismatch {
+    path: String,
+    bytes: usize,
+    sha256: String,
+}
+
+impl DraftOffsetMismatch {
+    pub(crate) fn same_draft(&self, status: &Value) -> bool {
+        status["status"] == PHASE_DRAFT
+            && status["path"].as_str() == Some(self.path.as_str())
+            && integer(&status["bytes"]) == Some(self.bytes)
+            && status["sha256"].as_str() == Some(self.sha256.as_str())
+    }
+}
+
+impl std::fmt::Display for DraftOffsetMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Offset incorreto: esperado {} bytes. Use write_status antes de tentar.", self.bytes)
+    }
+}
+impl std::error::Error for DraftOffsetMismatch {}
+
+pub(crate) fn valid_chunk(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_CHUNK && !text.contains('\0')
+}
+
+#[test]
+fn chunk_preflight_uses_utf8_bytes() {
+    assert!(valid_chunk(&"á".repeat(1536)));
+    assert!(!valid_chunk(&"á".repeat(1537)));
+    assert!(!valid_chunk(""));
+    assert!(!valid_chunk("x\0y"));
+}
+
 fn chunk(ctx: &Context<'_>, path: &str, offset: usize, text: &str) -> Result<Outcome> {
-    if text.is_empty() || text.len() > MAX_CHUNK || text.contains('\0') {
+    if !valid_chunk(text) {
         return Err("O bloco precisa conter de 1 a 3072 bytes UTF-8, sem NUL.".into());
     }
+    #[cfg(all(test,feature="qa"))]
+    let expanded;
+    #[cfg(all(test,feature="qa"))]
+    let text = if crate::photo_qa::enabled() && path.ends_with(".html") && text.contains("gume-photo-") {
+        expanded = crate::photo_qa::expand(text)?;
+        expanded.as_str()
+    } else {text};
     let mut stage = Stage::required(ctx, false)?;
     let (key, target, _parent, _work) = stage.target(ctx, path)?;
     let mut entry = stage.entry(&key)?.clone();
@@ -993,11 +1094,11 @@ fn chunk(ctx: &Context<'_>, path: &str, offset: usize, text: &str) -> Result<Out
         if body.get(offset..offset.saturating_add(text.len())) == Some(text) {
             return Ok(Outcome::only(entry_status(&entry)));
         }
-        return Err(format!(
-            "Offset incorreto: esperado {} bytes. Use write_status antes de tentar.",
-            body.len()
-        )
-        .into());
+        return Err(DraftOffsetMismatch {
+            path: key,
+            bytes: body.len(),
+            sha256: entry["sha256"].as_str().ok_or("Rascunho sem digest validado.")?.to_owned(),
+        }.into());
     }
     let len = body.len() + text.len();
     if len > MAX_FILE || integer(&entry["expected"]).is_some_and(|expected| len > expected) {
@@ -1014,6 +1115,33 @@ fn chunk(ctx: &Context<'_>, path: &str, offset: usize, text: &str) -> Result<Out
     Ok(out)
 }
 
+pub(crate) fn preview_index(t: &crate::task::Task) -> Option<&crate::task::Artifact> {
+    if t.phase != crate::task::Phase::Completed
+        || !t.verification.as_ref().is_some_and(|v| v.passed)
+        || crate::task::continuity::has_unresolved_effect(t)
+    {
+        return None;
+    }
+    let [a] = t.artifacts.as_slice() else { return None };
+    let expected = t.workspace.as_ref().map_or_else(|| "index.html".to_owned(), |w| format!("{w}/index.html"));
+    a.path.replace('\\', "/").eq_ignore_ascii_case(&expected).then_some(a)
+}
+
+pub(crate) fn preview_page(t: &crate::task::Task, project: &Path) -> Result<String> {
+    let index = preview_index(t).ok_or("A tarefa não tem um index.html único e verificado.")?;
+    let project = safe(project, ".")?;
+    if project != t.project {
+        return Err("A pasta ativa mudou.".into());
+    }
+    let data = read_limited(&safe(&project, &index.path)?, MAX_FILE)?;
+    if data.len() as u64 != index.bytes || hash(&data) != index.sha256 {
+        return Err("O arquivo mudou. Verifique o projeto novamente.".into());
+    }
+    let text = std::str::from_utf8(&data)?.trim();
+    crate::local_preview::html(text).filter(|page| page == text)
+        .ok_or_else(|| "A prévia exige HTML completo com CSS e JavaScript embutidos.".into())
+}
+
 fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>> {
     let mut file = windows::regular(path)?;
     let mut bytes = Vec::new();
@@ -1022,6 +1150,317 @@ fn read_limited(path: &Path, max: usize) -> Result<Vec<u8>> {
         return Err("Arquivo acima do limite de verificação.".into());
     }
     Ok(bytes)
+}
+
+fn read_limited_identity(path: &Path, max: usize) -> Result<(Vec<u8>, String)> {
+    let mut file = windows::regular(path)?;
+    let id = file_id(&file)?;
+    let mut bytes = Vec::new();
+    (&mut file).take((max + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > max {
+        return Err("Arquivo acima do limite de verificação.".into());
+    }
+    Ok((bytes, id))
+}
+
+// Pre-write refusal for a published path. Nothing was written, so the caller
+// may resolve the pending edit as a known negative; a stale disk state also
+// invalidates the previous verification.
+#[derive(Debug)]
+pub(crate) struct EditNotApplied {
+    cause: String,
+    stale: bool,
+}
+
+impl EditNotApplied {
+    fn new(cause: impl Into<String>, stale: bool) -> Self {
+        Self {
+            cause: cause.into(),
+            stale,
+        }
+    }
+    pub(crate) fn stale(&self) -> bool {
+        self.stale
+    }
+}
+impl std::fmt::Display for EditNotApplied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.cause)
+    }
+}
+impl std::error::Error for EditNotApplied {}
+
+pub(crate) struct EditGuard {
+    key: String,
+    workspace_relative: String,
+    target: PathBuf,
+    parent_id: String,
+    project_id: String,
+    before: Vec<u8>,
+    old_sha: String,
+    old_bytes: usize,
+    old_file_id: String,
+    prior_turn: Option<String>,
+}
+
+impl EditGuard {
+    pub(crate) fn before_digest(&self) -> [u8; 32] {
+        Sha256::digest(&self.before).into()
+    }
+    pub(crate) fn disk_matches_before(&self) -> bool {
+        read_limited_identity(&self.target, MAX_FILE)
+            .is_ok_and(|(bytes, id)| {
+                id == self.old_file_id
+                    && bytes.len() == self.old_bytes
+                    && hash(&bytes) == self.old_sha
+            })
+    }
+}
+
+fn edit_relative(path: &str) -> Result<String> {
+    if path.len() > 512 || path.contains(':') || path.starts_with(['/', '\\']) {
+        return Err("Caminho de edição relativo inválido.".into());
+    }
+    let mut parts = Vec::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::Normal(name) => parts.push(
+                name.to_str()
+                    .ok_or("Nome de arquivo da edição não é UTF-8.")?,
+            ),
+            _ => return Err("Caminho de edição não é relativo simples.".into()),
+        }
+    }
+    if parts.is_empty() {
+        return Err("Caminho de edição vazio.".into());
+    }
+    Ok(parts.join("/"))
+}
+
+fn edit_chain(entry: &Value, key: &str, ctx: &Context<'_>, stage: &Stage) -> Result<()> {
+    let approved = &entry["approved_edit"];
+    if approved.is_null() {
+        return Ok(());
+    }
+    if approved["task"].as_str() != Some(ctx.task_id)
+        || approved["project"].as_str() != Some(stage.project.id.as_str())
+        || approved["workspace"].as_str() != ctx.workdir
+        || approved["path"].as_str() != Some(key)
+        || approved["after"]["sha256"].as_str() != entry["sha256"].as_str()
+        || integer(&approved["after"]["bytes"]) != integer(&entry["bytes"])
+        || approved["file_id"].as_str() != entry["file_id"].as_str()
+    {
+        return Err("Cadeia da edição aprovada diverge do recibo publicado.".into());
+    }
+    Ok(())
+}
+
+/// Validates that an edit_file target is a confirmed publication of this task
+/// and that disk still holds exactly that approved content before any write.
+/// Returns Ok(None) when this task has no creation stage (ordinary edit_file).
+pub(crate) fn prepare_edit(ctx: &Context<'_>, path: &str) -> Result<Option<EditGuard>> {
+    let Some(stage) = Stage::open(ctx, false)? else {
+        return Ok(None);
+    };
+    let refuse = |cause: String, stale: bool| -> Result<Option<EditGuard>> {
+        Err(EditNotApplied::new(cause, stale).into())
+    };
+    let project_rel = match edit_relative(path) {
+        Ok(rel) => rel,
+        Err(error) => return refuse(error.to_string(), false),
+    };
+    let workspace_relative = match ctx.workdir {
+        Some(dir) => {
+            let prefix = format!("{dir}/");
+            let Some(rest) = project_rel.strip_prefix(&prefix) else {
+                return refuse(
+                    "Caminho da edição diverge da raiz de trabalho publicada.".into(),
+                    false,
+                );
+            };
+            rest.to_owned()
+        }
+        None => project_rel.clone(),
+    };
+    let (key, target, parent, _work) = match stage.target(ctx, &workspace_relative) {
+        Ok(found) => found,
+        Err(error) => return refuse(format!("Edição diverge da publicação confirmada: {error}"), false),
+    };
+    let entry = match stage.entry(&key) {
+        Ok(entry) => entry.clone(),
+        Err(error) => {
+            return refuse(
+                format!("Arquivo sem publicação confirmada para edição: {error}"),
+                false,
+            );
+        }
+    };
+    if entry["phase"] != PHASE_DONE {
+        return refuse(
+            "Somente arquivo com publicação confirmada aceita edição reconciliável.".into(),
+            entry["phase"] == PHASE_COMMIT,
+        );
+    }
+    if project_rel != key {
+        return refuse(
+            "Caminho canônico da edição diverge da publicação confirmada.".into(),
+            false,
+        );
+    }
+    let old_sha = entry["sha256"]
+        .as_str()
+        .filter(|s| hex64(s))
+        .ok_or_else(|| EditNotApplied::new("Recibo publicado sem SHA-256 válido.", true))?
+        .to_owned();
+    let old_bytes = integer(&entry["bytes"])
+        .filter(|n| *n <= MAX_FILE)
+        .ok_or_else(|| EditNotApplied::new("Recibo publicado sem tamanho válido.", true))?;
+    let old_file_id = entry["file_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| EditNotApplied::new("Recibo publicado sem identidade de arquivo.", true))?
+        .to_owned();
+    if entry["parent_id"].as_str() != Some(parent.id.as_str()) {
+        return refuse(
+            "Pasta pai da publicação mudou; edição bloqueada para revisão manual.".into(),
+            true,
+        );
+    }
+    if let Err(error) = edit_chain(&entry, &key, ctx, &stage) {
+        return refuse(error.to_string(), true);
+    }
+    if ctx.checkpoint.is_none() {
+        return refuse(
+            "Checkpoint obrigatório para editar arquivo de publicação confirmada.".into(),
+            false,
+        );
+    }
+    let mut file = match open_owned(&target, Some(&old_file_id), false) {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            return refuse(
+                "Arquivo publicado ausente; edição não pode ser reconciliada.".into(),
+                true,
+            );
+        }
+        Err(error) => {
+            return refuse(
+                format!("Arquivo publicado ausente, trocado ou sem a identidade aprovada: {error}"),
+                true,
+            );
+        }
+    };
+    let mut before = Vec::new();
+    (&mut file).take((MAX_FILE + 1) as u64).read_to_end(&mut before)?;
+    if before.len() > MAX_FILE
+        || before.len() != old_bytes
+        || hash(&before) != old_sha
+    {
+        return refuse(
+            "Arquivo publicado mudou fora da tarefa; edição bloqueada antes de gravar.".into(),
+            true,
+        );
+    }
+    let prior_turn = entry["approved_edit"]["checkpoint"]
+        .as_str()
+        .or_else(|| entry["checkpoint_intent"].as_str())
+        .map(str::to_owned);
+    Ok(Some(EditGuard {
+        key,
+        workspace_relative,
+        target,
+        parent_id: parent.id,
+        project_id: stage.project.id.clone(),
+        before,
+        old_sha,
+        old_bytes,
+        old_file_id,
+        prior_turn,
+    }))
+}
+
+/// Reconciles the published receipt after edit_file succeeded. Requires the
+/// exact approved content on disk, the original receipt unchanged, and durable
+/// checkpoint evidence from the current turn before saving the new receipt.
+pub(crate) fn reconcile_edit(
+    ctx: &Context<'_>,
+    guard: &EditGuard,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    let before_text = std::str::from_utf8(&guard.before)
+        .map_err(|_| "Arquivo publicado não é UTF-8; recibo não pode ser reconciliado.")?;
+    let (expected_after, _line) = exact_edit(before_text, old, new)
+        .map_err(|error| format!("Edição aprovada não corresponde ao conteúdo publicado: {error}"))?;
+    if expected_after.len() > MAX_FILE {
+        return Err("Edição excede o limite de 128 KiB do arquivo publicado.".into());
+    }
+    let expected_bytes = expected_after.as_bytes();
+    let new_sha = hash(expected_bytes);
+    let mut stage = Stage::required(ctx, false)?;
+    if stage.project.id != guard.project_id {
+        return Err("Projeto da publicação mudou durante a edição; recibo não atualizado.".into());
+    }
+    let (key, target, parent, _work) = stage.target(ctx, &guard.workspace_relative)?;
+    if key != guard.key || target != guard.target || parent.id != guard.parent_id {
+        return Err("Caminho ou pasta da publicação mudou durante a edição; recibo não atualizado.".into());
+    }
+    let old_entry = stage.entry(&guard.key)?.clone();
+    if old_entry["phase"] != PHASE_DONE
+        || old_entry["path"].as_str() != Some(guard.key.as_str())
+        || old_entry["sha256"].as_str() != Some(guard.old_sha.as_str())
+        || integer(&old_entry["bytes"]) != Some(guard.old_bytes)
+        || old_entry["file_id"].as_str() != Some(guard.old_file_id.as_str())
+    {
+        return Err("Recibo da publicação mudou durante a edição; recibo não atualizado.".into());
+    }
+    edit_chain(&old_entry, &guard.key, ctx, &stage)?;
+    // Read the written file through a verified regular handle and capture its
+    // replacement identity (atomic rename changes file_id).
+    let mut file = windows::regular(&target)?;
+    let new_file_id = file_id(&file)?;
+    let mut current = Vec::new();
+    (&mut file).take((MAX_FILE + 1) as u64).read_to_end(&mut current)?;
+    drop(file);
+    if current.len() > MAX_FILE || current != expected_bytes {
+        return Err("Arquivo em disco não corresponde à edição aprovada; recibo não atualizado.".into());
+    }
+    let turn = ctx
+        .checkpoint
+        .ok_or("Checkpoint ausente; edição não pode ser reconciliada.")?;
+    let turn_id = turn
+        .id()
+        .ok_or("Edição não confirmada no checkpoint; recibo não atualizado.")?;
+    let same_turn_predecessor = guard.prior_turn.as_deref() == Some(turn_id.as_str());
+    turn.edit_evidence(
+        &guard.key,
+        &guard.before,
+        expected_bytes,
+        same_turn_predecessor,
+    )?;
+    let mut entry = old_entry;
+    entry["sha256"] = json!(new_sha);
+    entry["bytes"] = json!(expected_after.len());
+    entry["file_id"] = json!(new_file_id);
+    entry["body"] = json!("");
+    entry["expected"] = Value::Null;
+    entry["approved_edit"] = json!({
+        "task": ctx.task_id,
+        "project": guard.project_id.clone(),
+        "workspace": ctx.workdir,
+        "path": guard.key.clone(),
+        "before": {"bytes": guard.old_bytes, "sha256": guard.old_sha.clone()},
+        "after": {"bytes": expected_after.len(), "sha256": new_sha.clone()},
+        "checkpoint": turn_id.clone(),
+        "file_id": new_file_id.clone(),
+    });
+    stage.set(&guard.key, entry);
+    stage.save().map_err(|error| {
+        format!(
+            "Edição aplicada e checkpoint confirmado, mas o recibo de publicação não pôde ser salvo: {error}. Não repita silenciosamente."
+        )
+    })?;
+    Ok(())
 }
 
 fn open_owned(path: &Path, expected: Option<&str>, allow_delete: bool) -> Result<Option<File>> {
@@ -1134,6 +1573,67 @@ fn receipt(entry: &Value, target: &Path) -> Result<Outcome> {
     Ok(out)
 }
 
+#[derive(Debug)]
+pub(crate) struct BeforePublish {
+    draft: DraftOffsetMismatch,
+    cause: String,
+}
+impl BeforePublish {
+    pub(crate) fn same_draft(&self, status: &Value) -> bool {
+        self.draft.same_draft(status)
+    }
+}
+impl std::fmt::Display for BeforePublish {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Arquivo não publicado. {}", self.cause)
+    }
+}
+impl std::error::Error for BeforePublish {}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_TEMP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, feature = "qa"))]
+thread_local! {
+    static FORCE_BROWSER_UNAVAILABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, feature = "qa"))]
+pub(crate) fn force_browser_unavailable_once() {
+    FORCE_BROWSER_UNAVAILABLE.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+static FAIL_STAGE_SAVE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn fail_next_stage_save_for(marker: &str) {
+    *FAIL_STAGE_SAVE.lock().expect("stage failure hook") = Some(marker.to_owned());
+}
+
+#[cfg(test)]
+fn fail_stage_save(file: &Path) -> Option<io::Error> {
+    let mut hook = FAIL_STAGE_SAVE.lock().ok()?;
+    if hook
+        .as_deref()
+        .is_some_and(|marker| file.to_string_lossy().contains(marker))
+    {
+        *hook = None;
+        return Some(io::Error::other("falha simulada ao persistir recibo de publicação"));
+    }
+    None
+}
+
+fn publish_temp(path: &Path) -> Result<Temp> {
+    #[cfg(test)]
+    if FAIL_NEXT_TEMP.with(|fail| fail.replace(false)) {
+        return Err(io::Error::from_raw_os_error(2).into());
+    }
+    Temp::new(path)
+}
+
 fn finish(
     ctx: &Context<'_>,
     path: &str,
@@ -1154,7 +1654,18 @@ fn finish(
             || entry["sha256"] != sha
             || integer(&entry["expected"]).is_some_and(|limit| limit != bytes)
         {
-            return Err("Comprimento ou SHA-256 não corresponde; confira write_status.".into());
+            if entry["phase"] == PHASE_DRAFT {
+                vacant(&target)?;
+                return Err(BeforePublish {
+                    draft: DraftOffsetMismatch {
+                        path: key.clone(),
+                        bytes: integer(&entry["bytes"]).ok_or("Tamanho ausente")?,
+                        sha256: entry["sha256"].as_str().ok_or("Hash ausente")?.to_owned(),
+                    },
+                    cause: "Comprimento ou SHA-256 não corresponde. Confira write_status.".into(),
+                }.into());
+            }
+            return Err("Publicação anterior com metadados diferentes. Verifique o destino.".into());
         }
         if entry["phase"] == PHASE_DONE {
             return receipt(entry, &target);
@@ -1220,7 +1731,22 @@ fn finish(
     stage.save()?;
     let applied = (|| -> Result<()> {
         cancelled(ctx.cancel)?;
-        let mut file = Temp::new(&scratch)?;
+        // No target rename or checkpoint has started. Recheck the same
+        // stage and absent destination before allowing a different operation.
+        let mut file = match publish_temp(&scratch) {
+            Ok(file) => file,
+            Err(error) => {
+                vacant(&scratch)?;
+                vacant(&target)?;
+                reconciled(&mut stage, ctx, &key, &target, &parent)?;
+                return Err(BeforePublish {
+                    draft: DraftOffsetMismatch {
+                        path: key.clone(), bytes, sha256: sha.to_owned(),
+                    },
+                    cause: format!("Não foi possível criar o temporário na pasta de destino ({error}). Verifique o acesso à pasta."),
+                }.into());
+            }
+        };
         entry["temp_id"] = json!(file_id(&file.file)?);
         stage.set(&key, entry.clone());
         stage.save()?;
@@ -1316,9 +1842,41 @@ fn pinned_file(root: &Anchor, rel: &str) -> Result<(PathBuf, Anchor)> {
     Ok((path, parent))
 }
 
+// Only actual static references belong to the file checker. Keep the
+// opening tag (including script src), exclude closed raw script bodies.
+fn static_markup(html: &str) -> std::borrow::Cow<'_,str> {
+    static SCRIPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r#"(?is)(<script(?:[\t\n\r /](?:[^>"']|"[^"]*"|'[^']*')*)?>).*?(</script\s*>)"#
+    ).unwrap());
+    SCRIPT.replace_all(html, "$1$2")
+}
+
+// An advisory only: this scanner cannot replace an HTML parser.
+// Never include the source or embedded data in the tool transcript.
+fn script_hint(html: &str) -> Option<String> {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r#"(?is)<!--.*?-->|<(textarea|title|style)(?:\s[^>]*)?>.*?</(?:textarea|title|style)\s*>|<script(?:[\t\n\r /](?:[^>"']|"[^"]*"|'[^']*')*)?>.*?</script\s*>|(?P<stray></?script(?:\s[^>]*)?>)"#
+    ).unwrap());
+    TAG.captures_iter(html).find_map(|c| c.name("stray")).map(|tag| {
+        let line=1+html[..tag.start()].bytes().filter(|&b| b==b'\n').count();
+        format!("Indício de tag script sem par na linha {line}. Confira os limites dos blocos JavaScript antes de alterar referências.")
+    })
+}
+
+fn inline_photo(attribute: &str, value: &str) -> bool {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    if !attribute.trim_start_matches(|c:char| c=='<' || c.is_whitespace()).get(..3)
+        .is_some_and(|key| key.eq_ignore_ascii_case("src")) {return false}
+    let Some(payload) = value.strip_prefix("data:image/jpeg;base64,") else { return false };
+    if payload.len()>MAX_FILE { return false; }
+    STANDARD.decode(payload).ok().is_some_and(|bytes|
+        matches!(crate::vision::decode_raster(&bytes), Ok((_,image::ImageFormat::Jpeg))))
+}
+
 fn html_checks(root: &Anchor, rel: &str, text: &str) -> Vec<&'static str> {
     let mut errors = vec![];
-    let stripped = HTML_COMMENT.replace_all(text, "");
+    let markup = static_markup(text);
+    let stripped = HTML_COMMENT.replace_all(&markup, "");
     let lower = stripped.to_ascii_lowercase();
     if !lower
         .trim_start_matches('\u{feff}')
@@ -1344,6 +1902,7 @@ fn html_checks(root: &Anchor, rel: &str, text: &str) -> Vec<&'static str> {
         let v = (1..=3)
             .find_map(|group| link.get(group))
             .map_or("", |s| s.as_str());
+        if inline_photo(link.get(0).unwrap().as_str(), v) {continue;}
         match checked_link(rel, v) {
             Ok(None) => (),
             Ok(Some(p)) => {
@@ -1381,6 +1940,13 @@ fn verify(ctx: &Context<'_>, paths: &[Value], kind: &str) -> Result<Outcome> {
     let mut rows = Vec::new();
     let mut valid = true;
     let mut html = 0usize;
+    #[allow(unused_mut)]
+    let mut observations = BTreeSet::<String>::new();
+    #[allow(unused_mut)]
+    let mut unavailable = false;
+    let mut frames = Vec::new();
+    let mut uncertain_cart = false;
+    let mut proven_issue = false;
     let mut bytes_total = 0usize;
     for item in paths {
         cancelled(ctx.cancel)?;
@@ -1396,17 +1962,25 @@ fn verify(ctx: &Context<'_>, paths: &[Value], kind: &str) -> Result<Outcome> {
             .and_then(OsStr::to_str)
             .is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
         html += usize::from(is_html);
-        let next = pinned_file(root, &rel).and_then(|(path, _pin)| read_limited(&path, MAX_FILE));
+        let next = pinned_file(root, &rel)
+            .and_then(|(path, _pin)| read_limited_identity(&path, MAX_FILE));
         match next {
-            Ok(bytes) if !bytes.is_empty() => {
+            Ok((bytes, identity)) if !bytes.is_empty() => {
                 bytes_total += bytes.len();
                 if bytes_total > MAX_TOTAL {
                     return Err("Total de entregáveis acima do limite de verificação.".into());
                 }
                 let mut issues = vec![];
+                let mut hint = None;
                 if kind == "html" && is_html {
                     match std::str::from_utf8(&bytes) {
-                        Ok(text) => issues = html_checks(root, &rel, text),
+                        Ok(text) => {
+                            issues = html_checks(root, &rel, text);
+                            hint = script_hint(text);
+                            if hint.is_some() {
+                                issues.push("Bloco JavaScript com abertura ou fechamento sem par.");
+                            }
+                        }
                         Err(_) => issues.push("HTML não é UTF-8."),
                     }
                 }
@@ -1417,15 +1991,77 @@ fn verify(ctx: &Context<'_>, paths: &[Value], kind: &str) -> Result<Outcome> {
                     if let Some(entry) = stage.entries().get(&q.to_ascii_lowercase())
                         && (entry["phase"] != PHASE_DONE
                             || entry["sha256"] != hash(&bytes)
-                            || integer(&entry["bytes"]) != Some(bytes.len()))
+                            || integer(&entry["bytes"]) != Some(bytes.len())
+                            || entry["file_id"].as_str() != Some(identity.as_str()))
                     {
                         issues.push(
                             "O arquivo não corresponde a uma publicação confirmada desta tarefa.",
                         );
                     }
                 }
+                {
+                    #[cfg(all(test,feature="qa"))]
+                    let (forced,live) = (FORCE_BROWSER_UNAVAILABLE.with(|flag| flag.replace(false)),
+                        std::env::var("GUME_LIVE_SHOP").as_deref()==Ok("1"));
+                    #[cfg(not(all(test,feature="qa")))]
+                    let (forced,live) = (false, store_session() && Path::new(&rel).file_name()
+                        .is_some_and(|file|file.eq_ignore_ascii_case("index.html")));
+                    if kind == "html" && is_html && issues.is_empty() && (live || forced) {
+                        match if forced {
+                            Err("Navegador de QA indisponível".into())
+                        } else {
+                            browser_check(&bytes)
+                        } {
+                            Ok(report) => {
+                                if frames.is_empty() { frames = report.frames; }
+                                proven_issue |= report.report.iter().flatten().any(|flag| *flag);
+                                if let Some(cart) = report.cart {
+                                    for (width, state) in [390,760,1366].into_iter().zip(cart) {
+                                        if let Some(issue) = state.problem() {
+                                            uncertain_cart |= state.uncertain();
+                                            proven_issue |= !state.uncertain();
+                                            observations.insert(format!("{width} px — {issue}"));
+                                            if !issues.contains(&issue) { issues.push(issue); }
+                                        } else {
+                                            observations.insert(format!("{width} px — carrinho verificado no primeiro produto. Pagamento e estética não avaliados."));
+                                        }
+                                    }
+                                } else {
+                                    observations.insert("Abertura em Chromium isolado a 390, 760 e 1366 px. Interações e estética não avaliadas.".into());
+                                }
+                                for ((width, flags),location) in [390,760,1366].into_iter().zip(report.report).zip(report.locations) {
+                                    if flags[2] && let Some((kind,line,column)) = location {
+                                        observations.insert(format!("{width} px — {kind:?} na linha {line}, coluna {column} do HTML renderizado."));
+                                    }
+                                    for (msg, flag) in [
+                                        "Conteúdo oculto está visível.",
+                                        "Excesso de largura na página ou controle parcialmente cortado por um contêiner.",
+                                        "Erro JavaScript na abertura.",
+                                        "Imagem não carregada.",
+                                        "Uma camada sobreposta bloqueia controles mesmo após rolagem.",
+                                        "CSS exposto como texto na página. Confira abertura e fechamento dos blocos de estilo.",
+                                        "Nenhuma foto incorporada foi renderizada. Confira inicialização e montagem do conteúdo visível.",
+                                        "Há produto sem imagem visível no catálogo. Confira as fotos de cada item e verifique novamente.",
+                                    ].into_iter().zip(flags) {
+                                        if flag {
+                                            observations.insert(format!("{width} px — {msg}"));
+                                            if !issues.contains(&msg) { issues.push(msg); }
+                                        }
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                unavailable = true;
+                                issues.push("Verificador visual indisponível.");
+                            }
+                        }
+                        cancelled(ctx.cancel)?;
+                    }
+                }
                 valid &= issues.is_empty();
-                rows.push(json!({"path":rel,"bytes":bytes.len(),"sha256":hash(&bytes),"ok":issues.is_empty(),"issues":issues}));
+                let mut row=json!({"path":rel,"bytes":bytes.len(),"sha256":hash(&bytes),"ok":issues.is_empty(),"issues":issues});
+                if let Some(hint)=hint { row["hint"]=json!(hint); }
+                rows.push(row);
             }
             _ => {
                 valid = false;
@@ -1448,7 +2084,11 @@ fn verify(ctx: &Context<'_>, paths: &[Value], kind: &str) -> Result<Outcome> {
         })
         .collect();
     valid &= (kind != "html" || html > 0) && missing_staged.is_empty();
-    let limitations = if kind == "html" {
+    let limitations = if unavailable {
+        json!(["Navegador indisponível. Verificação inconclusiva por falha da infraestrutura."])
+    } else if !observations.is_empty() {
+        json!(observations)
+    } else if kind == "html" {
         json!([
             "Inspeção estática: não executa navegador/JavaScript, não valida renderização ou responsividade, não testa formulários, rede, srcset ou URLs de CSS."
         ])
@@ -1459,6 +2099,11 @@ fn verify(ctx: &Context<'_>, paths: &[Value], kind: &str) -> Result<Outcome> {
         json!({"status":"verified","passed":valid,"verified":valid,"checks":rows,"limitations":limitations,
         "missing_html":kind=="html"&&html==0,"pending_or_unchecked_drafts":missing_staged}),
     );
+    if pause_cart(uncertain_cart,proven_issue,unavailable) {
+        out.value["cart_inconclusive"]=json!(true);
+    }
+    if unavailable { out.value["browser_unavailable"] = json!(true); }
+    if valid { out.frames = frames; }
     out.verified = Some(valid);
     Ok(out)
 }
@@ -1559,7 +2204,7 @@ mod tests {
         fn new() -> Result<Self> {
             static ID: AtomicU64 = AtomicU64::new(0);
             let root = std::env::temp_dir().join(format!(
-                "bobo-create-{}-{}-{}",
+                "gume-create-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 ID.fetch_add(1, Ordering::Relaxed)
@@ -1599,7 +2244,7 @@ mod tests {
             ) && actual.parent() == Some(temp.as_path())
                 && actual
                     .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("bobo-create-"))
+                    .is_some_and(|s| s.to_string_lossy().starts_with("gume-create-"))
             {
                 let _ = fs::remove_dir_all(actual);
             }
@@ -1612,6 +2257,51 @@ mod tests {
         Err("A ferramenta não deveria solicitar aprovação.".into())
     }
     fn original(_: &str) -> Result<()> {
+        Ok(())
+    }
+
+    #[test]
+    fn script_hint_reports_line_without_leaking_content() {
+        let hint=script_hint("<script>ok()</script>\nsecret\n</script>").unwrap();
+        assert!(hint.contains("linha 3") && !hint.contains("secret"));
+        assert!(script_hint("<script>ok()</script>function render(){}\n</script>").unwrap().contains("linha 2"));
+        assert!(script_hint("<script>missingEnd").is_some());
+        assert!(script_hint("<script>let html='<script>';</script><!-- </script> -->").is_none());
+        assert!(script_hint("<textarea></script></textarea>").is_none());
+    }
+
+    #[test]
+    fn script_expressions_are_not_local_paths() -> Result<()> {
+        let f = Fixture::new()?;
+        let a = anchor(&f.project)?;
+        let page = |extra: &str| format!(r#"<!doctype html><html><head><title>A</title></head><body><script>let x = '<img src="'+p.photo+'">';</script>{extra}</body></html>"#);
+        assert!(html_checks(&a, "index.html", &page("")).is_empty());
+        for extra in [r#"<script src="missing.js"></script>"#,r#"<img src="../out">"#,
+            r#"<img src="missing.png">"#,r#"<img src="data:image/jpeg;base64,AAAA">"#,
+            r#"<img src="data:text/html;base64,AAAA">"#] {
+            assert!(!html_checks(&a, "index.html", &page(extra)).is_empty(),"{extra}");
+        }
+        Ok(())
+    }
+
+    #[cfg(feature="qa")]
+    #[test]
+    #[ignore = "requires a disposable QA site and explicit loopback validation"]
+    fn recheck_original_photo_site() -> Result<()> {
+        let path = PathBuf::from(std::env::var("GUME_ORIGINAL_HTML")?).canonicalize()?;
+        let folder = anchor(path.parent().ok_or("parent")?)?;
+        let body = read_limited(&path, MAX_FILE)?;
+        assert_eq!(hash(&body),std::env::var("GUME_ORIGINAL_SHA")?);
+        let text=std::str::from_utf8(&body)?;
+        let problems=html_checks(&folder,"index.html",text);
+        assert!(problems.is_empty(),"{problems:?}");
+        assert_eq!(browser_check(&body)?.report,[[false;8];3]);
+        let page=crate::local_preview::html(text).ok_or("invalid preview")?;
+        assert_eq!(page,text.trim());
+        let site=crate::local_preview::Site::start(page)?;
+        site.verify()?;
+        println!("HTTP preview verified {}",site.url());
+        assert_eq!(read_limited(&path, MAX_FILE)?,body);
         Ok(())
     }
 
@@ -1835,6 +2525,48 @@ mod tests {
         let mut protected = f.context(&cancel, None, None);
         protected.project = &within;
         assert!(Stage::required(&protected, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shop_temp_failure_requires_new_approval_and_preview_checks_disk() -> Result<()> {
+        use crate::task::{Task, Budget, Verification, Phase};
+        let f = Fixture::new()?;
+        fs::write(f.project.join("prova.txt"), "preservar")?;
+        let cancel = AtomicBool::new(false);
+        let conversation = checkpoint::conversation_key("shop recovery");
+        let turn = checkpoint::Turn::new(&f.install, &f.project, &conversation)?;
+        let ctx = f.context(&cancel, None, Some(&turn));
+        let body = "<!doctype html><html><body>Loja de jogos</body></html>";
+        let name = "index.html";
+        begin(&ctx, name, None)?;
+        chunk(&ctx, name, 0, body)?;
+        let sha = hash(body.as_bytes());
+        FAIL_NEXT_TEMP.with(|flag| flag.set(true));
+        let err = finish(&ctx, name, body.len(), &sha, allowed, original).err().unwrap();
+        let rejected = err.downcast_ref::<BeforePublish>().unwrap();
+        let mut state = status(&ctx, name)?.value;
+        assert!(rejected.same_draft(&state));
+        state["path"] = json!("other.html");
+        assert!(!rejected.same_draft(&state));
+        assert!(!f.project.join(name).exists() && turn.id().is_none());
+        assert!(finish(&ctx, name, body.len(), &sha, no_review, original).is_err());
+        let published = finish(&ctx, name, body.len(), &sha, allowed, original)?;
+        assert!(published.artifact.is_some());
+        let mut task = Task::new("shop-test".into(), conversation, f.project.clone(),
+            "crie um site de loja".into(), Budget::default())?;
+        task.artifact(crate::task::Artifact {path:name.into(), bytes:body.len() as u64, sha256:sha})?;
+        task.phase = Phase::Completed;
+        assert!(preview_index(&task).is_none());
+        task.verification = Some(Verification { passed:true, checks:vec!["html".into()], limitations:vec![] });
+        let page = preview_page(&task, &f.project)?;
+        assert_eq!(page, body);
+        let site = crate::local_preview::Site::start(page)?;
+        assert!(site.url().starts_with("http://127.0.0.1:"));
+        drop(site);
+        fs::write(f.project.join(name), body.replace("jogos","livro"))?;
+        assert!(preview_page(&task, &f.project).is_err());
+        assert_eq!(fs::read_to_string(f.project.join("prova.txt"))?, "preservar");
         Ok(())
     }
 
@@ -2088,4 +2820,99 @@ mod tests {
         assert!(is_readonly("write_status") && is_readonly("verify_project"));
         assert!(!is_readonly("write_finish") && !is_tool("run_command"));
     }
+}
+
+pub(crate) fn store_review() -> bool {
+    store_session() || (cfg!(test) && std::env::var("GUME_QA_CART").as_deref()==Ok("1"))
+}
+fn store_session() -> bool {
+    !cfg!(test) && std::env::var("GUME_VERIFY_STORE").as_deref()==Ok("1")
+}
+
+#[derive(Debug, serde::Deserialize)]
+enum ScriptFault { TypeError, SyntaxError, ReferenceError, RangeError, Error }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserReport {
+    report: [[bool;8];3],
+    locations: [Option<(ScriptFault,u32,u32)>;3],
+    #[serde(default)]
+    cart: Option<[CartState;3]>,
+    #[serde(default)]
+    frames: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+enum CartState { Passed, Missing, Wrong, Quantity, Duplicate, Price, Remove, AfterRemoval, Absent, Panel, Unclear, Script }
+
+fn pause_cart(uncertain:bool, proven:bool, unavailable:bool)->bool {
+    uncertain && !proven && !unavailable
+}
+
+#[test]
+fn inconclusive_cart_does_not_request_blind_edits() {
+    for state in [CartState::Panel,CartState::Unclear,CartState::AfterRemoval,CartState::Absent] {
+        assert!(pause_cart(state.uncertain(),false,false));
+        assert!(!pause_cart(state.uncertain(),true,false));
+        assert!(!pause_cart(state.uncertain(),false,true));
+    }
+    for state in [CartState::Passed,CartState::Wrong,CartState::Quantity,CartState::Price,CartState::Remove] {
+        assert!(!pause_cart(state.uncertain(),false,false));
+    }
+}
+impl CartState {
+    fn uncertain(&self)->bool {
+        matches!(self,Self::Panel|Self::Unclear|Self::AfterRemoval|Self::Absent)
+    }
+
+    fn problem(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Passed => return None,
+            Self::Missing => "Produto ausente após adicionar.",
+            Self::Wrong => "Carrinho mostra outro produto.",
+            Self::Quantity => "Quantidade incorreta no carrinho.",
+            Self::Duplicate => "Produto duplicado no carrinho.",
+            Self::Price => "Subtotal incorreto no carrinho.",
+            Self::AfterRemoval => "Após clicar em remover o último produto, o estado vazio do carrinho não ficou comprovado. Adicionar, aumentar e diminuir passaram.",
+            Self::Remove => "Remoção incompleta no carrinho.",
+            Self::Absent => "Não foi possível confirmar um botão para adicionar produto.",
+            Self::Panel => "Não foi possível confirmar o painel visível do carrinho e seu estado vazio.",
+            Self::Unclear => "Carrinho inconclusivo. Confira nomes dos controles, produto, quantidade e subtotal visível.",
+            Self::Script => "Erro JavaScript durante o teste do carrinho.",
+        })
+    }
+}
+
+fn browser_check(html:&[u8])->Result<BrowserReport> {
+    use std::process::{Command,Stdio};
+    use std::io::Write as _;
+    let mut cmd=Command::new(r"C:/Program Files/nodejs/node.exe");
+    cmd.arg(concat!(env!("CARGO_MANIFEST_DIR"),"/tools/browser-check.cjs")).arg("--render-audit").arg("--item-audit").arg("--error-location");
+    cmd.env_remove("GUME_QUALITY_QA").env_remove("GUME_QA_VISUALS_REQUIRED").env_remove("GUME_QA_CATALOG_EXPECTED");
+    let cart = store_session() || (cfg!(test) && std::env::var("GUME_QA_CART").as_deref()==Ok("1"));
+    if store_session() {
+        cmd.current_dir(env!("CARGO_MANIFEST_DIR")).env_remove("NODE_OPTIONS").env_remove("NODE_EXTRA_CA_CERTS");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+    }
+    if cart { cmd.arg("--cart-audit").arg("--visual-review"); }
+    #[cfg(all(test,feature="qa"))]
+    if crate::photo_qa::enabled() { cmd.arg("--require-photo"); }
+    let mut child=cmd
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    child.stdin.take().unwrap().write_all(html)?;
+    let out=child.wait_with_output()?;
+    if !out.status.success(){return Err("Navegador de QA indisponível".into())}
+    let audit: BrowserReport = serde_json::from_slice(&out.stdout)?;
+    if cart != audit.cart.is_some() { return Err("Cart report missing".into()); }
+    if cart { eprintln!("cart audit {:?}",audit.cart); }
+    if audit.locations.iter().flatten().any(|(_,line,col)| {
+        !(1..=131073).contains(line) || !(1..=131073).contains(col)
+    }) { return Err("Invalid browser location".into()); }
+    eprintln!("browser flags {:?} locations {:?}",audit.report,audit.locations);
+    Ok(audit)
 }

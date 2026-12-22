@@ -52,6 +52,9 @@ fn hex(s: &str, width: usize) -> bool {
 pub(crate) fn conversation_key(seed: &str) -> String {
     hash(seed.as_bytes())
 }
+pub(crate) fn valid_turn_id(id: &str) -> bool {
+    hex(id, ID_LEN)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Content {
@@ -641,6 +644,70 @@ impl Turn {
         }
     }
 
+    /// Durable proof that the current turn applied an approved edit whose final
+    /// bytes are still on disk. The no-pending check also prevents a crash
+    /// between journal and manifest from being mistaken for a confirmed edit.
+    pub(crate) fn edit_evidence(
+        &self,
+        path: &str,
+        before: &[u8],
+        after: &[u8],
+        same_turn_predecessor: bool,
+    ) -> Result<()> {
+        if before.len() > MAX_FILE || after.len() > MAX_FILE || before == after {
+            return Err("Conteúdo da edição aprovada inválido.".into());
+        }
+        let state = &self.0;
+        if !state.ready.load(Ordering::Acquire) {
+            return Err("Edição não confirmada no checkpoint.".into());
+        }
+        let _lock = LOCK.lock().map_err(|_| "Checkpoints indisponiveis.")?;
+        let guards = guard_root(&state.project)?;
+        if project_key(&state.project, &guards)? != state.project_id {
+            return Err("Identidade do projeto de checkpoint mudou.".into());
+        }
+        let (rel, dest) = project_path(&state.project, path)?;
+        if rel != path {
+            return Err("Caminho da edição diverge do registro canônico do checkpoint.".into());
+        }
+        let _parent = guard_root(dest.parent().ok_or("Arquivo sem pasta pai.")?)?;
+        if get(&dest, MAX_FILE)?.as_deref() != Some(after) {
+            return Err("O conteúdo atual não corresponde à edição aprovada no checkpoint.".into());
+        }
+        let convo = safe(&state.install, &format!("{AREA}/{}", state.conversation))?;
+        if convo.symlink_metadata().is_err() {
+            return Err("Checkpoint da conversa não encontrado.".into());
+        }
+        let store = Store::open(&state.install, &state.project, &state.conversation, false)?;
+        store.check_pending()?;
+        let ledger = store.read()?;
+        let record = ledger
+            .records
+            .last()
+            .ok_or("Registro de edição ausente no checkpoint.")?;
+        if record.id != state.id {
+            return Err("O último checkpoint não pertence a este turno.".into());
+        }
+        let change = record
+            .changes
+            .iter()
+            .find(|change| change.relative == rel)
+            .ok_or("Caminho sem registro de edição no checkpoint atual.")?;
+        if change.after != Content::bytes(after) {
+            return Err("O manifesto do checkpoint não confirma o conteúdo aprovado.".into());
+        }
+        match &change.before {
+            Some(previous) if *previous == Content::bytes(before) => Ok(()),
+            Some(_) if same_turn_predecessor => Ok(()),
+            None if same_turn_predecessor => Ok(()),
+            Some(_) => Err(
+                "A imagem anterior do checkpoint diverge da publicação editada; revisão manual necessária."
+                    .into(),
+            ),
+            None => Err("A publicação original não coincide com o início deste turno.".into()),
+        }
+    }
+
     pub(crate) fn apply(
         &self,
         path: &str,
@@ -1180,7 +1247,7 @@ mod tests {
     impl Sandbox {
         fn new() -> Result<Self> {
             let root = std::env::temp_dir().join(format!(
-                "bobo-checkpoint-fixture-{}-{}-{}",
+                "gume-checkpoint-fixture-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SERIAL.fetch_add(1, Ordering::Relaxed)
@@ -1225,7 +1292,7 @@ mod tests {
                 && root
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|s| s.starts_with("bobo-checkpoint-fixture-"))
+                    .is_some_and(|s| s.starts_with("gume-checkpoint-fixture-"))
                 && root
                     .symlink_metadata()
                     .is_ok_and(|data| data.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)

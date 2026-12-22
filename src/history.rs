@@ -832,7 +832,7 @@ mod tests {
 
     #[test]
     fn sidebar_refresh_never_authorizes_overwrite() {
-        let root = std::env::temp_dir().join(format!("bobo-history-{}", stamp()));
+        let root = std::env::temp_dir().join(format!("gume-history-{}", stamp()));
         let dir = root.join("historico");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("thread.json");

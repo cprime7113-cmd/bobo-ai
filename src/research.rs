@@ -655,6 +655,7 @@ pub(super) fn useful(text: &str) -> bool {
 struct Opened {
     source: WebSource,
     slices: Vec<String>,
+    article: Option<(u64, crate::article_cards::ArticleRead)>,
     restored: bool,
     date: Option<String>,
     version: Option<String>,
@@ -711,10 +712,21 @@ impl Ledger {
 
     pub(super) fn open(
         &mut self,
+        source: WebSource,
+        visible: &str,
+        date: Option<&str>,
+        version: Option<&str>,
+    ) {
+        self.open_with_article(source, visible, date, version, None);
+    }
+
+    pub(super) fn open_with_article(
+        &mut self,
         mut source: WebSource,
         visible: &str,
         date: Option<&str>,
         version: Option<&str>,
+        article: Option<(u64, crate::article_cards::ArticleRead)>,
     ) {
         if !useful(visible) || private_url(&source.url) {
             self.discard();
@@ -751,9 +763,11 @@ impl Ledger {
                     .clone()
                     .unwrap_or_else(|| prior.source.url.clone())
             });
+        let article = article.filter(|_| !source.from_cache);
         self.opened.push(Opened {
             source,
             slices: vec![slice],
+            article,
             restored: false,
             same_as,
             claims: Vec::new(),
@@ -831,6 +845,7 @@ impl Ledger {
                 continue;
             };
             self.opened[pos].restored = true;
+            self.opened[pos].article = None;
             for claim in claims.iter().take(MAX_CLAIMS) {
                 let Some(quote) = excerpt(&claim["quote"], 450) else {
                     continue;
@@ -1054,7 +1069,11 @@ impl Ledger {
         overlaps(output, &inputs, max_words)
     }
 
-    pub(super) fn chat_sources(&self, opened_here: &BTreeSet<String>) -> Vec<ChatSource> {
+    pub(super) fn chat_sources(
+        &self,
+        opened_here: &BTreeSet<String>,
+        grant_generation: u64,
+    ) -> Vec<ChatSource> {
         self.opened
             .iter()
             .filter(|source| !source.restored && opened_here.contains(&source.source.url))
@@ -1066,6 +1085,10 @@ impl Ledger {
                 Some(ChatSource {
                     url: parsed.url,
                     title: source.source.title.clone(),
+                    article: source.article.as_ref()
+                        .filter(|(generation, _)| *generation == grant_generation)
+                        .map(|(_, article)| article.clone())
+                        .zip(source.slices.first().cloned()),
                     passages: source
                         .slices
                         .iter()
@@ -1195,6 +1218,8 @@ pub(super) fn private_url(raw: &str) -> bool {
 pub(crate) struct ChatSource {
     url: String,
     title: String,
+    // Original first-read slice + bounded article subtree, never restored.
+    article: Option<(crate::article_cards::ArticleRead, String)>,
     passages: Vec<String>,
 }
 
@@ -1426,15 +1451,48 @@ fn plain_synthesis(text: &str) -> String {
     out
 }
 
+/// An ephemeral, validated citation for the optional article card. It is not
+/// serialized, restored, or independently interpreted as proof of accuracy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ArticleCitation {
+    pub(crate) url: String,
+    pub(crate) title: String,
+}
+
+pub(crate) struct ValidatedChatReply {
+    pub(crate) text: String,
+    pub(crate) articles: Vec<ArticleCitation>,
+}
+
+/// The receipt links a validated reference to the article's own text, not to
+/// unrelated text around it. It does not rate or endorse the model's prose.
+fn article_snippet_in_read(snippet: &str, first_read: &str, body: &str) -> bool {
+    let compact = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sentences = |text: &str| {
+        text.lines()
+            .flat_map(|line| line.split_inclusive(['.', '?', '!']))
+            .map(compact)
+            .filter(|part| part.ends_with(['.', '?', '!']))
+            .filter(|part| part.len() <= 250 && part.split_whitespace().count() >= 5)
+            .collect::<BTreeSet<_>>()
+    };
+    let first = sentences(first_read);
+    let article = sentences(body);
+    sentences(snippet)
+        .iter()
+        .any(|part| first.contains(part) && article.contains(part))
+}
+
 /// The model chooses only local IDs. Sources and text quotes never come from the draft.
-pub(crate) fn render_chat_synthesis(
+/// The optional projection is returned only if the entire reply validates.
+pub(crate) fn validate_chat_synthesis(
     draft: &str,
     digest: &ChatDigest,
     prompt: &str,
     creative: bool,
     timely: bool,
     subject: Option<&str>,
-) -> std::result::Result<String, ChatSynthesisIssue> {
+) -> std::result::Result<ValidatedChatReply, ChatSynthesisIssue> {
     use ChatSynthesisIssue as Issue;
     if draft.ends_with(crate::chat::TRUNCATED_REPLY_SUFFIX) {
         return Err(Issue::Truncated);
@@ -1466,6 +1524,7 @@ pub(crate) fn render_chat_synthesis(
     }
 
     let mut rendered = Vec::new();
+    let mut articles: Vec<ArticleCitation> = Vec::new();
     for claim in output.claims {
         if !safe_synthesis_text(&claim.text, 900, subject) {
             return Err(Issue::UnsafeProse);
@@ -1490,6 +1549,16 @@ pub(crate) fn render_chat_synthesis(
                 return Err(Issue::DuplicateEvidence);
             }
             support.push(snippet.as_str());
+            if let Some((article, first_read)) = &from.article
+                && articles.len() < 3
+                && !articles.iter().any(|card| card.url == from.url)
+                && article_snippet_in_read(snippet, first_read, &article.body)
+            {
+                articles.push(ArticleCitation {
+                    url: from.url.clone(),
+                    title: article.title.clone(),
+                });
+            }
             if pages.insert(reference.id) {
                 links.push(format!("Fonte {}: {}", reference.id, from.url));
             }
@@ -1539,7 +1608,19 @@ pub(crate) fn render_chat_synthesis(
                 .join("\n")
         ));
     }
-    Ok(rendered.join("\n\n"))
+    Ok(ValidatedChatReply { text: rendered.join("\n\n"), articles })
+}
+
+#[cfg(test)]
+fn render_chat_synthesis(
+    draft: &str,
+    digest: &ChatDigest,
+    prompt: &str,
+    creative: bool,
+    timely: bool,
+    subject: Option<&str>,
+) -> std::result::Result<String, ChatSynthesisIssue> {
+    validate_chat_synthesis(draft, digest, prompt, creative, timely, subject).map(|row| row.text)
 }
 
 #[cfg(test)]
@@ -1552,6 +1633,7 @@ mod structured_chat_sources {
             .map(|(url, text)| ChatSource {
                 url: (*url).into(),
                 title: "Fixture".into(),
+                article: None,
                 passages: vec![(*text).into()],
             })
             .collect()
@@ -1722,7 +1804,7 @@ mod structured_chat_sources {
             "https://Node.js",
             "//Node.js",
             "Node.js/path",
-            "fixture-user@Node.js",
+            "user@Node.js",
         ] {
             assert!(!safe_synthesis_text(unsafe_text, 900, Some("Node.js")));
         }

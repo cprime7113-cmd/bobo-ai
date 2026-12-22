@@ -29,3 +29,6 @@ version="5"
 
 [features]
 qa=[]
+
+[dependencies.gume-inspecao]
+path="inspect"

@@ -1,6 +1,7 @@
 import { ResearchPanel, ResearchStep } from "pesquisa_painel.slint";
 import { ScrollView, LineEdit, CheckBox, Palette } from "std-widgets.slint";
 export struct SourceRow { label:string, title:string, domain:string, from-cache:bool }
+export struct ArticleCard { title:string, domain:string, summary:string, image:image, has-image:bool, source-index:int }
 export struct QuickEntry { label:string, detail:string, value:string }
 export struct TextRun { text:string, link-id:int }
 export struct MessageBlock { code:bool, language:string, text:string, runs:[TextRun], rich:styled-text }
@@ -8,30 +9,33 @@ export struct ActivityRow { id:string, label:string, detail:string, status:strin
 export struct DiffRow { kind:string, text:string }
 struct CardAction { label:string, accessible-title:string, detail:string, icon:image, action:string, project-needed:bool }
 export struct Turn {
-    author:string, timestamp:string, body:string, mine:bool, sources:[SourceRow],
+    digest:string, revealed:bool, hostable:bool, has-html:bool,
+    author:string, timestamp:string, body:string, mine:bool, sources:[SourceRow], articles:[ArticleCard],
     metrics:string, reasoning:string, reasoning-label:string, blocks:[MessageBlock], can-restore:bool,
     activity:[ActivityRow], activity-summary:string
 }
 global Skin {
-    out property <color> canvas:#17191e;
-    out property <color> sidebar:#13151a;
-    out property <color> composer:#20232a;
-    out property <color> recessed:#13151a;
-    out property <color> panel:#1d2026;
-    out property <color> dialog:#22252b;
+    out property <color> canvas:#121214;
+    out property <color> sidebar:#101012;
+    out property <color> composer:#18181B;
+    out property <color> recessed:#101012;
+    out property <color> panel:#18181B;
+    out property <color> dialog:#1E1E22;
     out property <color> scrim:#000a;
-    out property <color> raised:#252930;
-    out property <color> action:#323842;
-    out property <color> selection:#414956;
-    out property <color> hover:#2b3038;
-    out property <color> line:#dbe3f01a;
-    out property <color> text:#f1f2f5;
-    out property <color> body:#d4d8df;
-    out property <color> muted:#aab2bf;
-    out property <color> amber:#edb270;
-    out property <color> amber-ink:#211b13;
-    out property <color> amber-hover:#f4c58c;
-    out property <color> active-focus:#edb270;
+    out property <color> raised:#1E1E22;
+    out property <color> action:#303035;
+    out property <color> selection:#323237;
+    out property <color> hover:#27272A;
+    out property <color> line:#27272A;
+    out property <color> text:#F4F4F5;
+    out property <color> body:#D4D4D8;
+    out property <color> muted:#A1A1AA;
+    out property <color> silver:#F4F4F5;
+    out property <color> silver-ink:#121214;
+    out property <color> user-bubble:#1E1E22;
+    out property <color> user-bubble-line:#37373D;
+    out property <color> silver-hover:#E4E4E7;
+    out property <color> active-focus:#F4F4F5;
     out property <color> danger-fill:#39292e;
     out property <color> danger-hover:#493238;
     out property <color> danger-text:#ffb5bf;
@@ -41,6 +45,19 @@ export struct TrajectoryGroup { title:string, subtitle:string, rows:[ActivityRow
 export struct StatMetric { label:string, value:string, detail:string }
 export struct RowMeasure { name:string, row-top:length, row-height:length, item-top:length, item-height:length }
 struct ShellItem { label:string, cmd:string, available:bool }
+component BudgetMeter inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> amount;
+    in property <float> fraction;
+    in property <color> tint;
+    height:18px;
+    spacing:10px;
+    Text{width:43px;text:root.title;color:Skin.text;font-weight:600;font-size:12px;vertical-alignment:center;}
+    Rectangle{height:6px;border-radius:3px;background:Skin.action;
+        Rectangle{x:0px;height:parent.height;width:parent.width*root.fraction;border-radius:3px;background:root.tint;}
+    }
+    Text{width:171px;text:root.amount;color:Skin.body;font-size:12px;vertical-alignment:center;horizontal-alignment:right;}
+}
 component Btn inherits Rectangle {
     in property <string> label;
     in property <length> label-size:14px;
@@ -51,21 +68,24 @@ component Btn inherits Rectangle {
     }
     in property <string> symbol;
     in property <image> svg-icon;
-    private property <bool> has-icon:root.svg-icon.width>0;
+    in property <bool> show-icon:true;
+    private property <bool> has-icon:root.show-icon && root.svg-icon.width>0;
     in property <bool> selected;
     in property <bool> primary;
-    // Primary defines emphasis; only Nova conversa and enabled Enviar opt into amber.
+    // Primary and accent are independent so outlined controls remain neutral.
     in property <bool> accent;
     in property <bool> destructive;
-    private property <bool> use-accent:root.accent && root.enabled;
+    private property <bool> use-accent:(root.accent || root.primary) && root.enabled && !root.destructive;
     private property <bool> emphasis:root.primary || root.selected || root.destructive || root.use-accent;
-    private property <color> foreground:root.use-accent ? Skin.amber-ink : root.destructive ? Skin.danger-text :
+    private property <color> foreground:root.use-accent ? Skin.silver-ink : root.destructive ? Skin.danger-text :
         root.emphasis || root.checked ? Skin.text : Skin.body;
     in property <bool> left;
     in property <bool> enabled:true;
     callback hit();
+    callback context-menu();
+    out property <bool> hovered:t.has-hover;
     height:36px; border-radius:7px; min-width:0px;
-    background:root.use-accent ? (t.has-hover ? Skin.amber-hover : Skin.amber) :
+    background:root.use-accent ? (t.has-hover ? Skin.silver-hover : Skin.silver) :
         root.destructive ? (t.has-hover ? Skin.danger-hover : Skin.danger-fill) :
         root.checked ? Skin.selection :
         root.primary ? (t.has-hover ? Skin.selection : Skin.action) :
@@ -81,14 +101,20 @@ component Btn inherits Rectangle {
         if !root.has-icon && root.symbol != "": Text { vertical-alignment:center;text:root.symbol; font-family:"Segoe MDL2 Assets";font-size:15px;color:root.foreground; }
         if root.label != "": Text { vertical-alignment:center;text:root.label; font-size:root.label-size; font-weight:root.emphasis ? 600 : 400; color:root.foreground;overflow:elide; }
     }
-    t:=TouchArea{enabled:root.enabled;mouse-cursor:pointer;clicked=>{keys.focus();root.hit();}}
+    t:=TouchArea{
+        enabled:root.enabled;mouse-cursor:pointer;
+        clicked=>{keys.focus();root.hit();}
+        pointer-event(e)=>{
+            if e.kind==PointerEventKind.down && e.button==PointerEventButton.right {root.context-menu();}
+        }
+    }
     accessible-role:button; accessible-label:label; accessible-action-default=>{if enabled {hit();}}
     in property <bool> checkable;
     in property <bool> checked;
     out property <bool> focused:keys.has-focus;
     public function focus-control(){keys.focus();}
     forward-focus: keys;
-    border-color: root.use-accent ? Skin.amber-ink : Skin.active-focus;
+    border-color: root.use-accent ? Skin.silver-ink : Skin.active-focus;
     border-width: keys.has-focus && root.enabled ? 1px : 0px;
     accessible-enabled: root.enabled;
     accessible-checkable: root.checkable;
@@ -105,24 +131,79 @@ component Btn inherits Rectangle {
     }
 }
 component FocusBtn inherits Btn {}
+component Starter inherits FocusBtn {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> tag;
+    accessible-label:root.title+" · "+root.hint;
+    border-radius:11px;
+    border-color:root.focused ? Skin.focus : root.hovered ? #57585f : #333439;
+    border-width:1px;
+    background:root.hovered ? #25262b : @linear-gradient(180deg, #1E1E22 0%, #18181B 100%);
+    Rectangle {
+        x:10px; y:0px; width:parent.width - 20px; height:1px;
+        background:@linear-gradient(90deg, #ffffff00 0%, #ffffff25 22%, #ffffff23 78%, #ffffff00 100%);
+    }
+    VerticalLayout {
+        padding:14px; spacing:4px;
+        HorizontalLayout {
+            height:18px;
+            Text{text:root.tag;color:#A1A1AA;font-weight:550;font-size:11px;vertical-alignment:center;}
+            Rectangle{horizontal-stretch:1;}
+            Text{text:"↗";color:Skin.muted;font-size:15px;}
+        }
+        Text{text:root.title;color:Skin.text;font-weight:600;font-size:15px;overflow:elide;}
+        Text{text:root.hint;color:Skin.muted;font-size:12px;overflow:elide;}
+    }
+}
 // Slint's HorizontalLayout alignment is along X. This starts a vertical
 // axis inside the row so fixed-height children are actually centered on Y.
 component CenterY inherits VerticalLayout { alignment:center; }
 component ComposerPill inherits FocusBtn {
-    border-radius:13px;
-    border-color:#b48759;
+    border-radius:8px;
+    border-color:#424249;
+}
+component ComposerChoice inherits ComposerPill {
+    in property <bool> outlined:false;
+    background:root.checked ? #27272A : root.hovered ? Skin.hover : transparent;
+    border-color:root.focused ? Skin.active-focus : root.checked ? #71717A : #46464E;
+    border-width:root.focused || root.checked || root.outlined ? 1px : 0px;
 }
 component Caption inherits Text { vertical-alignment:center; color:Skin.muted;font-size:12px;overflow:elide; }
+struct NoteBounds { x:length, y:length, width:length, height:length }
+component ConversationNote inherits Text {
+    in property <int> measure-revision;
+    callback measured(NoteBounds);
+    private property <NoteBounds> bounds:{
+        x:self.absolute-position.x, y:self.absolute-position.y, width:self.width, height:self.height
+    };
+    changed bounds=>{root.measured(self.bounds);}
+    changed measure-revision=>{root.measured(self.bounds);}
+    color:#c3cad3; font-size:13px; wrap:word-wrap;
+}
 component FullNumber inherits Text {
     overflow:clip; wrap:no-wrap; vertical-alignment:center;
     out property <bool> fits:root.width+1.5px>=root.preferred-width;
 }
 component Logo inherits Rectangle {
+    in property <image> artwork;
+    // The SVG viewBox fits its visible contour. Keep the same scale on both axes.
     Image {
-        width:parent.width;
-        height:parent.height;
-        source:@image-url("icons/gume-logo.svg");
-        image-fit:contain;
+        width:parent.width; height:parent.height;
+        source:root.artwork; image-fit:contain;
+    }
+}
+component WindowButton inherits FocusBtn {
+    in property <string> glyph;
+    in property <bool> closing;
+    width:42px; height:48px;
+    border-radius:0px;
+    border-color:Skin.focus;
+    background:root.hovered ? (root.closing ? #bd3042 : #28292e) : transparent;
+    Text {
+        text:root.glyph; color:root.hovered ? #ffffff : #dedee3;
+        font-family:"Segoe MDL2 Assets"; font-size:11px;
+        horizontal-alignment:center; vertical-alignment:center;
     }
 }
 component LocalKeyLink inherits Rectangle {
@@ -246,12 +327,12 @@ component ActivityLine inherits VerticalLayout {
             }
         }
         if root.entry.runs.length==0: Text{
-            text:root.entry.label; color:root.error ? #ffb5bf : #e1d8d5;
+            text:root.entry.label; color:root.error ? #ffb5bf : #D4D4D8;
             font-size:12px; wrap:char-wrap; min-width:0px; horizontal-stretch:1;
         }
         if root.entry.runs.length>0: MixedLocalText{
             plain:root.entry.label; rich:root.entry.rich; runs:root.entry.runs;
-            font-size:12px; foreground:root.error ? #ffb5bf : #e1d8d5;
+            font-size:12px; foreground:root.error ? #ffb5bf : #D4D4D8;
             enabled:root.enabled; horizontal-stretch:1;
             focus-id:root.focus-id; focus-rev:root.focus-rev;
             reveal(id)=>{root.reveal(id);}
@@ -263,7 +344,7 @@ component ActivityLine inherits VerticalLayout {
             font-size:10px; min-width:72px; horizontal-alignment:right;
         }
         if root.entry.elapsed!="": Caption {
-            text:root.entry.elapsed; color:#b3a6a1; font-size:10px; min-width:32px;
+            text:root.entry.elapsed; color:#A1A1AA; font-size:10px; min-width:32px;
             horizontal-alignment:right;
         }
     }
@@ -276,7 +357,7 @@ component ActivityLine inherits VerticalLayout {
             enabled:root.enabled; hit=>{activity-detail.open=!activity-detail.open;}
         }
         if activity-detail.open: Text {
-            text:root.entry.detail; color:root.error ? #ffb7c2 : #c5b7b0;
+            text:root.entry.detail; color:root.error ? #ffb7c2 : #D4D4D8;
             font-size:11px; wrap:char-wrap; min-width:0px;
         }
     }
@@ -286,6 +367,9 @@ component ActivityPanel inherits Rectangle{
     in property <string> phase;
     in property <string> waiting;
     in property <string> summary;
+    in property <string> elapsed;
+    in property <string> objective;
+    in property <string> budget;
     in property <bool> active;
     in property <bool> compact;
     in property <bool> enabled:true;
@@ -298,31 +382,36 @@ component ActivityPanel inherits Rectangle{
     callback measured(bool,length,length,length,int,length,length);
     property <bool> expanded:false;
     property <bool> all-rows:false;
-    private property <bool> open:root.active || root.expanded;
+    private property <bool> open:root.expanded;
     private property <int> visible-start:root.all-rows ? 0 : max(0,root.rows.length - 12);
     private property <length> body-limit:root.compact ? 98px : 158px;
     changed active=>{if !root.active {root.expanded=false;root.all-rows=false;}}
     background:Skin.panel; border-radius:9px;
     min-width:0px;
     // Explicit bounded height keeps the composer on screen while the trail scrolls.
-    height:32px + (root.open && root.waiting!="" ? 19px : 0px)
+    height:36px + (root.open && root.objective!="" ? 19px : 0px)
+        + (root.open && root.budget!="" ? 19px : 0px)
+        + (root.open && root.waiting!="" ? 19px : 0px)
         + (root.open && root.rows.length>0 ? min(root.body-limit,max(24px,trail-list.preferred-height)) : 0px);
     VerticalLayout{
         padding:5px; spacing:0px;
         heading:=Rectangle{
             height:22px;
-            if root.active: Caption{
-                x:5px;width:max(0px,parent.width - 10px);height:parent.height;
-                text:"●  "+root.phase;color:Skin.text;font-size:12px;font-weight:650;
-            }
-            if !root.active: FocusBtn{
-                width:parent.width; height:parent.height; left:true; side-pad:5px; label-size:11px;
-                enabled:root.enabled;
-                label:(root.open ? "▾  " : "▸  ")+root.summary;
-                accessible-label:(root.open ? "Recolher " : "Expandir ")+root.summary;
-                hit=>{root.expanded=!root.expanded;}
+            private property <string> title:root.active && root.phase!="" ? root.phase : root.summary;
+            HorizontalLayout {
+                width:parent.width; height:parent.height; spacing:6px;
+                FocusBtn{
+                    horizontal-stretch:1; min-width:0px; height:parent.height; left:true; side-pad:5px;
+                    label-size:12px; selected:root.active; enabled:root.enabled;
+                    label:(root.open ? "▾  " : "▸  ")+heading.title;
+                    accessible-label:(root.open ? "Recolher atividade: " : "Expandir atividade: ")+heading.title;
+                    hit=>{root.expanded=!root.expanded;}
+                }
+                if root.elapsed!="": Caption{text:root.elapsed;color:Skin.body;font-size:11px;font-family:"Consolas";}
             }
         }
+        if root.open && root.objective!="": Caption{text:root.objective;color:Skin.body;font-size:11px;height:19px;}
+        if root.open && root.budget!="": Caption{text:root.budget;color:Skin.muted;font-size:11px;height:19px;}
         Caption{
             visible:root.open && root.waiting!="";
             height:root.open && root.waiting!="" ? 19px : 0px;
@@ -417,6 +506,8 @@ component HistoryRow inherits Rectangle {
     in property <bool> enabled:true;
     callback activate();
     callback options();
+    in property <bool> options-open:false;
+    out property <bool> options-revealed:root.options-open || title-control.hovered || menu-control.hovered || root.title-focused || root.menu-focused;
     in property <bool> group-start:false;
     out property <length> row-height:40px;
     out property <length> group-height:24px;
@@ -447,24 +538,27 @@ component HistoryRow inherits Rectangle {
         clip:true; selected:root.selected; enabled:root.enabled;
         accessible-label:root.caption;
         hit=>{root.activate();}
+        context-menu=>{root.open-menu();}
         if root.pinned: Text {
             x:6px; y:0px; width:15px; height:parent.height;
             text:"\u{e718}"; font-family:"Segoe MDL2 Assets"; font-size:13px;
-            vertical-alignment:center; horizontal-alignment:center; color:Skin.amber;
+            vertical-alignment:center; horizontal-alignment:center; color:Skin.silver;
         }
         Text {
             x:root.pinned ? 25px : 8px; y:0px; height:parent.height; width:max(0px,parent.width - self.x - 5px);
             text:root.caption; wrap:no-wrap; overflow:elide;
-            vertical-alignment:center; color:root.selected ? #f6f2ed : #d0d5df;
+            vertical-alignment:center; color:root.selected ? #F4F4F5 : #d0d5df;
             font-size:13px; font-weight:root.selected ? 550 : 400;
         }
     }
     menu-control:=FocusBtn {
         x:max(0px,parent.width - self.width); y:root.offset; width:34px; height:root.row-height;
-        selected:root.selected; enabled:root.enabled;
+        selected:root.selected && root.options-revealed; enabled:root.enabled;
         accessible-label:"Opções da conversa: "+root.caption;
         hit=>{root.open-menu();}
+        context-menu=>{root.open-menu();}
         menu-mark:=Rectangle {
+            visible:root.options-revealed;
             x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
             width:15px; height:3px;
             for dot in [0, 1, 2]: Rectangle {
@@ -480,7 +574,7 @@ component HomeChoice inherits ComposerPill {
     label-size:12px;
     side-pad:8px;
     border-width:1px;
-    border-color:root.focused ? #b48759 : Skin.line;
+    border-radius:14px; border-color:root.focused ? Skin.focus : #323337;
     accessible-description:root.detail;
 }
 component QuickRow inherits FocusBtn {
@@ -496,6 +590,7 @@ component CodeCard inherits Rectangle {
     in property <string> body;
     in property <bool> enabled:true;
     callback copy-code();
+    property <bool> expanded:false;
     background:Skin.recessed; border-radius:9px;
     VerticalLayout {
         padding:12px; spacing:9px;
@@ -503,11 +598,13 @@ component CodeCard inherits Rectangle {
             height:26px; spacing:8px;
             Text{text:"</>"; color:Skin.muted; font-size:13px; font-family:"Consolas"; vertical-alignment:center;}
             Caption{text:root.language=="" ? "Código" : root.language; color:Skin.muted; horizontal-stretch:1; font-family:"Consolas";}
+            FocusBtn{width:100px;height:26px;label-size:12px;selected:root.expanded;
+                label:root.expanded ? "Ocultar" : "Ver código";enabled:root.enabled;hit=>{root.expanded=!root.expanded;}}
             FocusBtn{width:75px; height:26px; label-size:12px; selected:true; label:"Copiar"; enabled:root.enabled;
                 accessible-label:"Copiar bloco de código"; hit=>{root.copy-code();}}
         }
-        Rectangle{height:1px;}
-        Text{text:root.body; font-family:"Consolas"; font-size:13px; vertical-alignment:top; color:#e0e4ed; wrap:char-wrap;}
+        if root.expanded: Rectangle{height:1px;}
+        if root.expanded: Text{text:root.body; font-family:"Consolas"; font-size:13px; vertical-alignment:top; color:#e0e4ed; wrap:char-wrap;}
     }
 }
 component DeltaLine inherits Rectangle {
@@ -531,9 +628,12 @@ component DeltaLine inherits Rectangle {
     }
 }
 export component App inherits Window {
+    in property <image> brand-icon;
     in property <string> app-window-title:"Gume";
+    no-frame:true;
+    resize-border-width:root.maximized || root.full-screen ? 0px : 6px;
     title:root.app-window-title; background:Skin.canvas; default-font-family:"Segoe UI"; default-font-size:15px;
-    preferred-width:1070px; preferred-height:740px; min-width:760px; min-height:560px;
+    preferred-width:1284px; preferred-height:888px; min-width:760px; min-height:560px;
     in-out property <int> conversation-view:0;
     private property <bool> empty-chat:root.turns.length==0 && !root.working;
     private property <bool> center-prompt:root.conversation-view==0 && root.empty-chat;
@@ -654,7 +754,7 @@ export component App inherits Window {
     function open-settings(origin:int){
         if root.page!=0 {return;}
         root.settings-origin=origin;
-        root.page=31;
+        root.action("settings-hub");
     }
     function return-settings-focus(){
         if root.settings-origin==1 {
@@ -667,7 +767,10 @@ export component App inherits Window {
         root.settings-origin=0;
     }
     function focus-settings-row(index:int){
-        if index>=2 && index<=4 {
+        if index==1 {
+            settings-scroll.content-y=0px;
+            settings-public-toggle.focus-control();
+        } else if index>=2 && index<=4 {
             settings-scroll.content-y=min(0px,settings-scroll.visible-height - settings-scroll.content-height);
             if index==2 {settings-activity.focus-control();}
             else if index==3 {settings-engine.focus-control();}
@@ -681,16 +784,18 @@ export component App inherits Window {
             if current==0 && settings-perf.enabled {root.focus-settings-row(4);}
             else if (current==0 || current==4) && settings-engine.enabled {root.focus-settings-row(3);}
             else if current==0 || current>2 {root.focus-settings-row(2);}
+            else if current==2 && settings-public-toggle.enabled {root.focus-settings-row(1);}
             else {root.focus-settings-row(0);}
         } else {
-            if current<2 {root.focus-settings-row(2);}
+            if current==0 && settings-public-toggle.enabled {root.focus-settings-row(1);}
+            else if current<2 {root.focus-settings-row(2);}
             else if current<3 && settings-engine.enabled {root.focus-settings-row(3);}
             else if current<4 && settings-perf.enabled {root.focus-settings-row(4);}
             else {root.focus-settings-row(0);}
         }
     }
     changed page=>{
-        if root.page!=0 {root.menu-index=-1;root.telemetry-open=false;}
+        if root.page!=0 {root.menu-index=-1;root.telemetry-open=false;root.composer-menu=0;}
         if root.page==31 {
             root.sidebar-popup=0;
             root.settings-return-pending=true;
@@ -698,6 +803,7 @@ export component App inherits Window {
             root.focus-settings-row(0);
         }
         if root.page==0 {
+            root.history-menu-index=-1;
             if root.settings-return-pending {
                 root.settings-return-pending=false;
                 root.return-settings-focus();
@@ -705,7 +811,7 @@ export component App inherits Window {
         }
     }
     out property <int> qa-settings-focus:root.page!=31 ? -1 : settings-close.focused ? 0 :
-        settings-activity.focused ? 2 :
+        settings-public-toggle.focused ? 1 : settings-activity.focused ? 2 :
         settings-engine.focused ? 3 : settings-perf.focused ? 4 : -1;
     out property <bool> qa-settings-gear-focused: sidebar-settings.focused || rail-settings.focused;
     public function qa-settings-gear-x()->length {
@@ -797,9 +903,9 @@ export component App inherits Window {
             {name:"tab-stats", row-top:tab-bar.absolute-position.y,row-height:tab-bar.height,
                 item-top:tab-stats.absolute-position.y,item-height:tab-stats.height},
             {name:"composer-modo", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
-                item-top:toolbar-chat.absolute-position.y,item-height:toolbar-chat.height},
+                item-top:toolbar-mode.absolute-position.y,item-height:toolbar-mode.height},
             {name:"composer-web", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
-                item-top:toolbar-off.absolute-position.y,item-height:toolbar-off.height},
+                item-top:toolbar-web.absolute-position.y,item-height:toolbar-web.height},
             {name:"composer-esforco", row-top:toolbar-main.absolute-position.y,row-height:toolbar-main.height,
                 item-top:toolbar-effort.absolute-position.y,item-height:toolbar-effort.height}
         ];
@@ -884,6 +990,8 @@ export component App inherits Window {
      private property <string> free-reason:!root.engine-managed ? "Disponível com Basalt gerenciado." :
         root.busy ? "Aguarde a tarefa atual." : !root.online ? "Basalt desligado." :
         !root.loaded ? "Nenhum modelo carregado." : root.page!=0 ? "Feche o painel atual." : "";
+    private property <int> history-menu-index:-1;
+    callback qa-preview-history-reveal(int,bool);
     private property <int> history-probe-index:0;
     private property <length> history-probe-top:
         root.history-probe-index*(history-probe.row-height+history-list.spacing)
@@ -938,7 +1046,13 @@ export component App inherits Window {
         root.history-probe-index=index;
         history-probe.open-menu();
     }
-    out property <bool> qa-prompt-centered:root.center-prompt;
+    out property <bool> qa-home-screen:root.center-prompt;
+    // Legacy probe describes measured placement, not the absence of messages.
+    out property <bool> qa-prompt-centered:root.center-prompt
+        && abs((composer.absolute-position.y + composer.height / 2) - (chat-axis.absolute-position.y + chat-axis.height / 2)) <= 8px;
+    out property <length> qa-composer-footer-gap:composer-footer.absolute-position.y - composer.absolute-position.y - composer.height;
+    out property <bool> qa-composer-docked:root.qa-composer-footer-gap>=0px && root.qa-composer-footer-gap<=8px
+        && abs((composer-footer.absolute-position.y + composer-footer.height) - (chat-axis.absolute-position.y + chat-axis.height)) <= 1.5px;
     out property <bool> qa-prompt-focused:edit.has-focus;
     out property <length> qa-composer-x:composer.absolute-position.x;
     out property <length> qa-composer-width:composer.width;
@@ -957,7 +1071,14 @@ export component App inherits Window {
         if part==1 {return [composer.absolute-position.x,composer.absolute-position.y,composer.width,composer.height];}
         if part==2 {return [home-greeting.absolute-position.x,home-greeting.absolute-position.y,home-greeting.width,home-greeting.height];}
         if part==3 {return [home-actions.absolute-position.x,home-actions.absolute-position.y,home-actions.width,home-actions.height];}
+        if part==5 {return [composer-footer.absolute-position.x,composer-footer.absolute-position.y,composer-footer.width,composer-footer.height];}
         return [chat-messages.absolute-position.x,chat-messages.absolute-position.y,chat-messages.width,chat-messages.height];
+    }
+    out property <bool> qa-folder-link-note-active:root.folder-link-note!="" && root.note==root.folder-link-note;
+    private property <NoteBounds> note-bounds;
+    public function qa-note-box() -> [length] {
+        if root.note=="" {return [0px,0px,0px,0px];}
+        return [root.note-bounds.x,root.note-bounds.y,root.note-bounds.width,root.note-bounds.height];
     }
     out property <string> qa-ram-text:ram-label.text;
     out property <string> qa-vram-text:vram-label.text;
@@ -969,16 +1090,30 @@ export component App inherits Window {
     out property <bool> qa-ram-fit:ram-label.fits && ram-label.x+ram-label.width <= telemetry-row.width+1.5px;
     out property <bool> qa-vram-fit:vram-label.fits && vram-label.x+vram-label.width <= telemetry-row.width+1.5px;
     out property <bool> qa-tokens-fit:token-label.fits && context-pill.width <= system-card.width+1.5px;
-    out property <bool> qa-toolbar-valid: toolbar-chat.label-fits && toolbar-agent.label-fits
-        && toolbar-off.label-fits && toolbar-fast.label-fits && toolbar-deep.label-fits && toolbar-effort.label-fits
-        && abs(toolbar-chat.absolute-position.y - toolbar-agent.absolute-position.y)<1.5px
-        && abs(toolbar-chat.absolute-position.y - toolbar-off.absolute-position.y)<1.5px
-        && abs(toolbar-chat.absolute-position.y - toolbar-fast.absolute-position.y)<1.5px
-        && abs(toolbar-chat.absolute-position.y - toolbar-deep.absolute-position.y)<1.5px
-        && abs(toolbar-chat.absolute-position.y - toolbar-effort.absolute-position.y)<1.5px
-        && toolbar-mode.x>= -1.5px && toolbar-mode.x + toolbar-mode.width <= toolbar-web.x
-        && toolbar-web.x + toolbar-web.width <= toolbar-effort-group.x
-        && toolbar-effort-group.x + toolbar-effort-group.width <= toolbar-main.width + 1.5px;
+    out property <bool> qa-toolbar-valid:toolbar-mode.label-fits && toolbar-web.label-fits && toolbar-effort.label-fits && prompt-action.label-fits
+        && abs((toolbar-web.absolute-position.y + toolbar-web.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+        && abs((toolbar-mode.absolute-position.y + toolbar-mode.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+        && abs((toolbar-effort.absolute-position.y + toolbar-effort.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+        && abs((prompt-action.absolute-position.y + prompt-action.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+        && toolbar-web.x>=0px && toolbar-web.x+toolbar-web.width<=toolbar-mode.x
+        && toolbar-mode.x+toolbar-mode.width<=toolbar-context.width+1.5px
+        && toolbar-context.x>= -1.5px && toolbar-context.x+toolbar-context.width<=toolbar-work.x
+        && toolbar-effort.x>=0px && toolbar-effort.x+toolbar-effort.width<=toolbar-work.width+1.5px
+        && toolbar-work.x+toolbar-work.width<=prompt-action.x
+        && prompt-action.x+prompt-action.width<=toolbar-main.width+1.5px
+        && (root.agent ?
+            toolbar-plan.visible && toolbar-loop.visible && toolbar-settings.visible
+            && toolbar-plan.label-fits && toolbar-loop.label-fits && toolbar-settings.label-fits
+            && abs((toolbar-plan.absolute-position.y + toolbar-plan.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+            && abs((toolbar-loop.absolute-position.y + toolbar-loop.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+            && abs((toolbar-settings.absolute-position.y + toolbar-settings.height / 2) - (toolbar-main.absolute-position.y + toolbar-main.height / 2))<1.5px
+            && toolbar-effort.x+toolbar-effort.width<=toolbar-plan.x
+            && toolbar-plan.x+toolbar-plan.width<=toolbar-loop.x
+            && toolbar-loop.x+toolbar-loop.width<=toolbar-work.width+1.5px
+            && toolbar-work.x+toolbar-work.width<=toolbar-settings.x
+            && toolbar-settings.x+toolbar-settings.width<=prompt-action.x
+            : !toolbar-plan.visible && !toolbar-loop.visible && !toolbar-settings.visible
+                && toolbar-plan.width==0px && toolbar-loop.width==0px && toolbar-settings.width==0px);
     public function qa-prompt-action-matches(label:string, enabled:bool, accent:bool) -> bool {
         return prompt-action.label==label && prompt-action.enabled==enabled && prompt-action.accent==accent;
     }
@@ -990,7 +1125,7 @@ export component App inherits Window {
             && abs(chat-messages.width - chat-axis.width)<=0.5px
             && abs(chat-axis.absolute-position.x + chat-axis.width/2
                 - workbench.absolute-position.x - workbench.width/2)<=0.5px
-            && abs(root.qa-composer-width - min(780px,content-axis.width))<=0.5px;
+            && abs(root.qa-composer-width - min(root.center-prompt && !root.task-present ? 692px : 780px,content-axis.width))<=0.5px;
     }
     public function qa-composer-fits() -> bool { return root.qa-toolbar-valid; }
     in property <[string]> titles;
@@ -1005,6 +1140,11 @@ export component App inherits Window {
     in property <bool> task-resume-review;
     in property <bool> task-command-review;
     in property <bool> task-present;
+    in property <bool> supervised-task;
+    in property <string> project-next;
+    in property <string> project-usage;
+    in property <string> project-evidence;
+    private property <bool> project-card:root.center-prompt && root.task-present && root.supervised-task && root.task-resumable && !root.busy && chat-axis.height>=515px && chat-axis.width>=475px;
     private property <int> task-focus-probe;
     private property <int> task-scroll-probe;
     private property <bool> task-focus-checked;
@@ -1037,6 +1177,7 @@ export component App inherits Window {
     private property <bool> activity-present:root.live-activity-state!="" || root.live-activity-summary!="" || root.live-activity.length>0;
     in property <string> task-elapsed;
     in property <bool> mcp-launch;
+    in property <string> active-model;
     in property <string> engine-name:"Basalt (Gerenciado)";
     in property <bool> engine-ready;
     in property <bool> engine-managed;
@@ -1047,24 +1188,30 @@ export component App inherits Window {
     in-out property <int> engine-kind;
     in-out property <string> engine-endpoint;
     in-out property <string> engine-model;
+    in property <[string]> found-models;
+    in property <string> found-endpoint;
+    in-out property <bool> selecting-model;
+    private property <bool> valid-list:root.engine-endpoint==root.found-endpoint && root.found-models.length>0;
+    private property <bool> show-starters:root.center-prompt && !root.task-present && root.note=="" && !root.agent && !root.image-attached && root.draft=="" && chat-axis.height>405px && chat-axis.width>=540px && root.composer-menu==0;
+    in property <float> used-steps;
     in property <bool> can-regenerate;
     private property <string> effort-label:root.effort=="none" ? "Desligado" : root.effort=="low" ? "Baixo" : root.effort=="medium" ? "Médio" : root.effort=="xhigh" ? "Máximo" : "Alto";
     private property <[CardAction]> quick-actions:[
-        {label:"Abrir projeto",accessible-title:"Abrir projeto no Agente",detail:"Vincule uma pasta.",icon:@image-url("icons/folder-open.svg"),action:"command-project",project-needed:false},
-        {label:"Pesquisar na Web",accessible-title:"Pesquisa aprofundada na Web",detail:"Compare fontes com revisão.",icon:@image-url("icons/globe.svg"),action:"command-web",project-needed:false},
-        {label:"Biblioteca local",accessible-title:"Consultar biblioteca local",detail:"Procure conhecimento (BM25).",icon:@image-url("icons/library.svg"),action:"command-library",project-needed:false},
-        {label:"Iniciar Loop",accessible-title:"Iniciar ciclo autônomo",detail:"Defina meta e verificador.",icon:@image-url("icons/autonomy.svg"),action:"command-loop",project-needed:true}
+        {label:"Biblioteca local",accessible-title:"Consultar biblioteca local",detail:"Procure conhecimento (BM25).",icon:@image-url("icons/library.svg"),action:"command-library",project-needed:false}
     ];
     in property <int> active:-1;
     in property <string> status:"Iniciando";
     // The Rust health projection clears this after the initial app startup.
     in property <bool> model-starting:true;
     in property <string> note;
+    in property <string> folder-link-note;
     in property <string> project;
     in property <string> sidebar-project-name;
     in property <string> sidebar-project-hover-path;
     in property <bool> online;
     in property <bool> loaded;
+    in property <bool> task-preview-available;
+    in property <string> site-url;
     in property <bool> busy;
     in property <bool> working;
     in property <bool> auto-approve;
@@ -1078,11 +1225,18 @@ export component App inherits Window {
     in property <[string]> web-urls;
     in-out property <[bool]> picked;
     in property <bool> looping;
+    in property <bool> project-mode;
     in property <string> cycle;
     in property <string> snapshot-path;
     in property <string> backup-dir;
     in-out property <string> verifier;
     in-out property <string> cycles:"5";
+    private property <bool> qa-preview-source-fixture-open:false;
+    private property <bool> qa-preview-details-fixture-open:false;
+    public function qa-set-source-fixture-open(value:bool){root.qa-preview-source-fixture-open=value;}
+    public function qa-set-details-fixture-open(value:bool){root.qa-preview-details-fixture-open=value;}
+    callback qa-preview-card(int,int,bool,bool);
+    callback qa-preview-card-hit(int,int,length,length);
     in-out property <bool> research-panel-open:false;
     in property <bool> research-panel-active:false;
     in property <[ResearchStep]> research-steps:[];
@@ -1092,7 +1246,36 @@ export component App inherits Window {
     out property <length> qa-research-lane-width:content-axis.width;
     out property <length> qa-research-pane-width:root.research-panel-open && root.page==0 ? root.research-panel-width : 0px;
     callback open-research-source(int);
-    changed research-panel-open => { if root.research-panel-open { research-pane.focus-panel(); } }
+    private property <bool> research-modal-requested:root.research-panel-open && root.page==0 && root.research-panel-compact;
+    private property <int> research-modal-focused-row:-2;
+    private property <int> research-dock-focused-row:-2;
+    out property <bool> qa-research-modal-open:compact-research-popup.is-open;
+    changed qa-research-modal-open=>{
+        if !root.qa-research-modal-open {
+            root.research-modal-focused-row=-2;
+            if root.research-modal-requested {
+                root.action("research-panel-close");
+                research-toggle.focus-control();
+            }
+        }
+    }
+    out property <int> qa-research-focus-item:!root.research-panel-open || root.page!=0 ? -2 :
+        root.research-modal-requested ? root.research-modal-focused-row : root.research-dock-focused-row;
+    out property <bool> qa-research-focus-inside:root.qa-research-focus-item>= -1;
+    out property <bool> qa-research-toggle-focused:research-toggle.focused;
+    out property <bool> qa-research-toggle-fits:research-toggle.label-fits;
+    changed research-panel-open => {
+        if root.research-panel-open && !root.research-panel-compact && root.page==0 {research-pane.focus-panel();}
+    }
+    changed research-modal-requested => {
+        if root.research-modal-requested {
+            root.research-modal-focused-row=-2;
+            if !compact-research-popup.is-open {compact-research-popup.show();}
+        } else if compact-research-popup.is-open {
+            compact-research-popup.close();
+            if root.page==0 && root.research-panel-open {research-pane.focus-panel();}
+        }
+    }
     in property <int> internet-level:0;
     out property <bool> internet:root.internet-level > 0;
     in property <bool> missing;
@@ -1122,11 +1305,40 @@ in property <string> count;
 in property <float> ratio;
 in-out property <bool> auto-memo;
 
+    in property <bool> budget-busy;
+    in property <string> budget-note;
+    in property <string> budget-ram;
+    in property <string> budget-vram;
+    in property <string> budget-caption;
+    in property <float> budget-ram-share;
+    in property <float> budget-vram-share;
+    in property <string> budget-ctx;
+    in property <string> budget-kv;
     in-out property <string> ctx;
     in-out property <string> kv;
     in-out property <string> minutes;
     in-out property <bool> lazy;
     in property <string> review;
+    in property <bool> b4-allow-inspect: true;
+    in property <bool> b4-allow-verify: true;
+    in property <int> b4-view-epoch;
+    in property <int> b4-verify-serial;
+    in property <bool> b4-interrupted;
+    in property <string> b4-title;
+    in property <string> b4-headline;
+    in property <string> b4-details;
+    in-out property <bool> b4-expanded;
+    callback b4-inspect(int);
+    public function b4-focus-modal() {
+        if root.page==15 { b4-inspector-details.focus-control(); }
+        if root.page==16 { b4-verifier-close.focus-control(); }
+    }
+    in-out property <int> b4-verify-rule;
+    in property <bool> b4-verify-stopped;
+    in-out property <string> b4-verify-input;
+    in-out property <string> b4-verify-result;
+    callback b4-verify(int);
+    callback b4-verify-run(int, string);
     callback action(string);
     callback open-index(int);
     callback manage(int);
@@ -1182,74 +1394,162 @@ in-out property <bool> auto-memo;
     callback regenerate();
     callback edit-last();
     callback draft-changed();
-    changed draft=>{root.draft-changed();}
-    public function down(){ feed.content-y=min(0px,feed.visible-height - feed.content-height); }
-    function submit(){if root.can-submit-prompt {root.action("send");}}
+    in-out property <bool> project-offer:false;
+    private property <bool> choosing-project:root.project-offer && !root.agent && !root.image-attached && !root.busy && root.draft!="";
+    changed draft=>{root.project-offer=false;root.draft-changed();}
+    private property <length> feed-last-bottom;
+    private property <int> feed-last-count:-1;
+    public function down(){
+        let bottom = min(0px,feed.visible-height - feed.content-height);
+        if root.feed-last-count!=root.turns.length || feed.content-y<=root.feed-last-bottom + 32px {
+            feed.content-y=bottom;
+        }
+        root.feed-last-bottom=bottom;
+        root.feed-last-count=root.turns.length;
+    }
+    private property <int> composer-menu:0;
+    private property <bool> can-review-research-plan:root.agent && root.internet && root.internet-level!=3 && root.internet-level!=4 && !root.plan && !root.looping;
+    out property <int> qa-preview-surface:root.composer-menu;
+    out property <string> qa-preview-mode-label:root.agent ? (composer.controls-tight ? "Pasta" : "Agente · Pasta") : "Escolher pasta";
+    out property <string> qa-preview-web-label:root.internet-level==4 ? "Web: Pública" : root.internet-level==3 ? "Web: Auto" : root.internet-level==2 ? "Web: Aprofundada" : root.internet-level==1 ? "Web: Rápida" : "Web: Desligada";
+    out property <bool> qa-preview-web-active:toolbar-web.checked;
+    out property <color> qa-preview-web-border:toolbar-web.border-color;
+    out property <color> qa-preview-web-off-option-border:web-off-option.border-color;
+    public function qa-preview-target(target:int) -> [length] {
+        if target==0 {return [plus-button.absolute-position.x+plus-button.width/2,plus-button.absolute-position.y+plus-button.height/2];}
+        if target==1 {return [toolbar-web.absolute-position.x+toolbar-web.width/2,toolbar-web.absolute-position.y+toolbar-web.height/2];}
+        if target==2 && root.agent {return [toolbar-settings.absolute-position.x+toolbar-settings.width/2,toolbar-settings.absolute-position.y+toolbar-settings.height/2];}
+        if target==3 {return [prompt-action.absolute-position.x+prompt-action.width/2,prompt-action.absolute-position.y+prompt-action.height/2];}
+        if target==4 && root.composer-menu==1 {return [plus-first.absolute-position.x+plus-first.width/2,plus-first.absolute-position.y+plus-first.height/2];}
+        if target==5 {return [research-toggle.absolute-position.x+research-toggle.width/2,research-toggle.absolute-position.y+research-toggle.height/2];}
+        if target==6 {return [toolbar-effort.absolute-position.x+toolbar-effort.width/2,toolbar-effort.absolute-position.y+toolbar-effort.height/2];}
+        if target==7 && root.agent {return [toolbar-plan.absolute-position.x+toolbar-plan.width/2,toolbar-plan.absolute-position.y+toolbar-plan.height/2];}
+        if target==8 && root.agent {return [toolbar-loop.absolute-position.x+toolbar-loop.width/2,toolbar-loop.absolute-position.y+toolbar-loop.height/2];}
+        if target==9 {return [toolbar-mode.absolute-position.x+toolbar-mode.width/2,toolbar-mode.absolute-position.y+toolbar-mode.height/2];}
+        return [-1px,-1px];
+    }
+    function close-composer-menu(){root.composer-menu=0;}
+    function toggle-composer-menu(kind:int){
+        if kind==3 && !root.agent {return;}
+        if root.composer-menu==kind {root.close-composer-menu();return;}
+        root.composer-menu=kind;
+        if kind==1 {plus-first.focus-control();}
+        if kind==2 {web-off-option.focus-control();}
+        if kind==3 {settings-first.focus-control();}
+    }
+    function composer-escape(){
+        let before=root.composer-menu;
+        root.close-composer-menu();
+        if before==1 {plus-button.focus-control();}
+        if before==2 {toolbar-web.focus-control();}
+        if before==3 {toolbar-settings.focus-control();}
+    }
+    changed busy=>{if root.busy {root.close-composer-menu();}}
+    function submit(){if root.can-submit-prompt {root.close-composer-menu();root.action("send");}}
     init=>{Palette.color-scheme=dark;edit.focus();}
     shell-focus:=FocusScope {
         width:root.width; height:root.height;
         capture-key-pressed(e)=>{
             if root.page==31 {
                 if e.text==Key.Tab {root.next-settings-focus(e.modifiers.shift);return accept;}
-                if e.text==Key.Escape {root.page=0;return accept;}
+                if e.text==Key.Escape {root.action("settings-close");return accept;}
+            }
+            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && !e.modifiers.meta
+                && (e.text=="n" || e.text=="N" || e.text=="\u{e}") {
+                if !e.repeat && root.page==0 && !root.busy {
+                    root.close-menu(); root.close-telemetry(); root.sidebar-close();
+                    root.close-composer-menu(); root.action("new"); edit.focus();
+                }
+                return accept;
             }
             return reject;
         }
         key-pressed(e)=>{
+            if e.text==Key.Escape && root.composer-menu!=0 {root.composer-escape();return accept;}
             if e.text==Key.Escape && root.menu-index>=0 {root.close-menu();return accept;}
             if e.text==Key.Escape && root.telemetry-open {root.close-telemetry();return accept;}
-            if e.text==Key.Escape && root.page==14 {root.close-about();return accept;}
+            if e.text==Key.Escape && (root.page==15 || root.page==16) {root.action("b4-close");return accept;}
+        if e.text==Key.Escape && root.page==14 {root.close-about();return accept;}
             if e.text==Key.Escape && root.page>0 {root.action(root.page==11 ? "engine-skip" : "reject");return accept;}
             return reject;
         }
         menu-strip:=Rectangle {
-            x:0px; y:0px; height:32px; width:root.width; background:Skin.canvas;
+            x:0px; y:0px; height:root.compact ? 42px : 50px; width:root.width; background:#131417;
+            z:10; accessible-role:window-title-bar; accessible-label:root.app-window-title;
+            property <string> shown-model:root.online ? root.active-model : root.engine-ready ? "Motor offline" : "Escolher modelo";
+            model-size:=Text { visible:false; text:menu-strip.shown-model; font-size:12px; wrap:no-wrap; }
             menu-strip-row:=HorizontalLayout {
-                padding-left:10px; padding-right:10px; spacing:4px;
-                CenterY { width:30px;
-                    side-toggle:=FocusBtn {height:26px; symbol:"\u{e700}";
+                padding-left:10px; padding-right:0px; spacing:0px;
+                CenterY { width:34px;
+                    side-toggle:=FocusBtn {height:30px; symbol:"\u{e700}";
                         accessible-label:root.sidebar-expanded ? "Recolher barra lateral" : "Expandir barra lateral";
                         enabled:root.page==0; hit=>{root.sidebar-expanded=!root.sidebar-expanded;}}
                 }
-                CenterY { width:104px;
+                CenterY { width:98px;
                     app-menu:=FocusBtn {
-                        height:26px; enabled:root.page==0; checkable:true; checked:root.menu-index>=0;
-                        accessible-label:"Menu do Gume";
-                        hit=>{root.open-app-menu();}
+                        height:34px; enabled:root.page==0; checkable:true; checked:root.menu-index>=0;
+                        accessible-label:"Menu do Gume"; hit=>{root.open-app-menu();}
                         HorizontalLayout {
-                            alignment:start; padding-left:5px; spacing:7px;
-                            CenterY {width:19px; menu-logo:=Logo {height:19px;}}
-                            Text {text:"Gume"; font-size:14px; font-weight:650; color:Skin.text; vertical-alignment:center;}
-                            Text {text:"⌄"; font-size:12px; color:Skin.muted; vertical-alignment:center;}
+                            alignment:start; padding-left:8px; spacing:7px;
+                            CenterY {width:24px; menu-logo:=Logo {artwork:root.brand-icon;height:24px;}}
+                            Text {text:"Gume"; font-size:16px; font-weight:650; color:Skin.text; vertical-alignment:center;}
                         }
                     }
                 }
-                Rectangle{horizontal-stretch:1;}
-                CenterY { width:32px;
+                // Only the free strip initiates a native drag. Controls keep their own hit targets.
+                drag-zone:=WindowMoveArea {
+                    horizontal-stretch:1; enabled:!root.full-screen;
+                    TouchArea {
+                        double-clicked=>{if !root.full-screen {root.maximized=!root.maximized;}}
+                    }
+                }
+                CenterY {width:min(root.compact ? 225px : 340px,max(110px,model-size.preferred-width+36px));
+                    model-badge:=FocusBtn {height:28px;enabled:root.page==0 && !root.busy;
+                        border-radius:7px; border-width:1px; border-color:self.focused ? Skin.focus : #303137;
+                        background:self.hovered ? Skin.hover : #121214;
+                        accessible-label:"Configurar modelo local. "+root.active-model;
+                        Tooltip {SidebarHint{label:root.engine-name+" · "+root.active-model;}}
+                        hit=>{root.action("engine-settings");}
+                        Rectangle {x:8px;y:7px;width:14px;height:14px;border-radius:7px;background:root.online ? #22C55E26 : transparent;
+                            Rectangle {x:3px;y:3px;width:8px;height:8px;border-radius:4px;background:root.online ? #22C55E : Skin.muted;}
+                        }
+                        Caption {x:26px; width:parent.width - 34px; height:parent.height;
+                            text:menu-strip.shown-model; color:Skin.body;font-size:12px;}
+                    }
+                }
+                CenterY { width:46px; padding-left:6px; padding-right:6px;
                     system-menu:=FocusBtn {
-                        height:26px; enabled:root.page==0; checkable:true; checked:root.telemetry-open;
+                        height:30px; enabled:root.page==0; checkable:true; checked:root.telemetry-open;
                         accessible-label:"Telemetria e sistema";
                         hit=>{root.toggle-telemetry();}
                         Path {
                             x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
-                            width:16px; height:16px; viewbox-width:16; viewbox-height:16;
-                            fill:transparent; stroke:root.telemetry-open ? Skin.amber : Skin.muted; stroke-width:1.4px;
-                            commands:"M1 8 L4 8 L6.5 3 L9.5 13 L12 8 L15 8";
+                            width:17px; height:17px; viewbox-width:16; viewbox-height:16;
+                            fill:transparent; stroke:root.telemetry-open ? Skin.text : Skin.muted; stroke-width:1.3px;
+                            commands:"M1 8 L4 8 L6.5 2 L9.5 14 L12 8 L15 8";
                         }
                     }
                 }
+                CenterY { width:1px; Rectangle {height:19px; background:#303137;} }
+                minimize-btn:=WindowButton {height:menu-strip.height - 1px; glyph:"\u{e921}";
+                    accessible-label:"Minimizar"; hit=>{root.minimized=true;}}
+                maximize-btn:=WindowButton {height:menu-strip.height - 1px; glyph:root.maximized ? "\u{e923}" : "\u{e922}";
+                    accessible-label:root.maximized ? "Restaurar" : "Maximizar";
+                    enabled:!root.full-screen; hit=>{root.maximized=!root.maximized;}}
+                close-btn:=WindowButton {height:menu-strip.height - 1px; closing:true; glyph:"\u{e8bb}";
+                    accessible-label:"Fechar"; hit=>{root.close();}}
             }
-            Rectangle {y:parent.height - 1px; height:1px; width:parent.width; background:root.popover-line;}
+            Rectangle {y:parent.height - 1px; height:1px; width:parent.width; background:#27272A;}
         }
     HorizontalLayout {
         x:0px; y:menu-strip.height; width:root.width; height:root.height - menu-strip.height;
         sidebar:=Rectangle {
-            width:!root.sidebar-expanded ? 50px : root.compact ? 164px : root.width<1180px ? 204px : 232px;
+            width:!root.sidebar-expanded ? 50px : root.compact ? 186px : root.width<1180px ? 204px : 216px;
             background:Skin.sidebar; clip:true;
-            Rectangle{x:parent.width - 1px; width:1px; height:parent.height; background:#292d33;}
+            Rectangle{x:parent.width - 1px; width:1px; height:parent.height; background:#27272A;}
             VerticalLayout {
                 visible:!root.sidebar-expanded; padding:6px; spacing:7px;
-                FocusBtn{height:35px; symbol:"\u{e710}"; primary:true; accent:true; accessible-label:"Nova conversa";
+                FocusBtn{height:35px; symbol:"\u{e710}"; selected:true; border-width:1px; border-color:self.focused ? Skin.focus : #3c3d43; accessible-label:"Nova conversa (Ctrl+N)";
                     enabled:!root.sidebar-expanded && root.page==0 && !root.busy; hit=>{root.action("new");}}
                 Rectangle{vertical-stretch:1; min-height:0px;}
                 rail-project:=SidebarProjectPicker{project-name:root.sidebar-active-project; icon-only:true;
@@ -1259,25 +1559,40 @@ in-out property <bool> auto-memo;
                 rail-tools:=SidebarIcon{tip:"Ferramentas e utilitários"; svg-icon:@image-url("icons/sidebar-tools.svg");
                     checkable:true; checked:root.sidebar-popup==2;
                     enabled:!root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
-                rail-settings:=SidebarIcon{tip:"Configurações";svg-icon:@image-url("icons/settings-gear.svg");
+                rail-settings:=SidebarIcon{tip:"Configurações"; svg-icon:@image-url("icons/settings-gear.svg");
                     enabled:!root.sidebar-expanded && root.page==0;hit=>{root.open-settings(1);}}
             }
             sidebar-flow:=VerticalLayout{visible:root.sidebar-expanded; padding:root.compact ? 8px : 12px; spacing:7px;
-                Caption{text:"Conversas"; height:30px; color:Skin.text; font-size:16px; font-weight:600;}
-                new-conversation:=Btn{label:"Nova conversa";symbol:"\u{e710}";primary:true;accent:true;
-                    enabled:root.sidebar-expanded && root.page==0 && !root.busy;hit=>{root.action("new");}}
-                history-filter:=LineEdit{height:32px; enabled:root.sidebar-expanded && root.page==0;
-                    text<=>root.filter;placeholder-text:"Filtrar conversas";}
+                FocusBtn { height:31px;left:true;label:root.agent ? root.sidebar-active-project : "Abrir projeto"; label-size:13px;
+                    svg-icon:@image-url("icons/folder-open.svg");enabled:root.sidebar-expanded && root.page==0 && !root.busy;
+                    accessible-label:"Escolher pasta de trabalho";hit=>{root.action("command-project");}}
+                new-conversation:=Btn{
+                    height:34px;label:"Nova conversa";symbol:"\u{e710}";left:true;label-size:13px;side-pad:8px;
+                    border-radius:7px; border-width:1px; border-color:self.focused ? Skin.focus : #3c3d43;
+                    background:self.hovered ? #303137 : #24252a;
+                    enabled:root.sidebar-expanded && root.page==0 && !root.busy;
+                    accessible-label:"Nova conversa"; accessible-description:"Ctrl+N";
+                    hit=>{root.action("new");edit.focus();}
+                    if new-conversation.width>=170px: Rectangle {
+                        x:parent.width - self.width - 8px; y:(parent.height - self.height)/2;
+                        width:44px;height:19px;border-radius:4px;border-width:1px;border-color:#ffffff10;background:#1d1e22;
+                        Text{text:"Ctrl+N";font-size:10px;color:#b2b2ba;vertical-alignment:center;horizontal-alignment:center;}
+                    }
+                }
+                history-filter:=LineEdit{height:32px;min-width:0px; enabled:root.sidebar-expanded && root.page==0;
+                    text<=>root.filter;placeholder-text:"Buscar conversas";}
                 history-scroll:=ScrollView{min-height:0px;vertical-stretch:1;horizontal-scrollbar-policy:always-off;content-x:0px;
                     history-list:=VerticalLayout{
                         x:0px; y:0px; width:max(0px,history-scroll.visible-width - 14px);
-                        spacing:7px;alignment:start;
+                        spacing:3px;alignment:start;
                         for title[i] in root.titles: history-row:=HistoryRow {
                             caption:title; pinned:root.pins[i]; selected:i==root.active;
                             group-start:i==0 || root.pins[i]!=root.pins[i - 1];
                             enabled:root.sidebar-expanded && root.page==0 && !root.busy;
                             activate=>{root.open-index(i);}
-                            options=>{root.manage(i);}
+                            options-open:root.page>=4 && root.page<=6 && root.history-menu-index==i;
+                            options=>{root.history-menu-index=i;root.manage(i);}
+                            changed options-revealed=>{root.qa-preview-history-reveal(i,self.options-revealed);}
                             property <int> measure:root.qa-sidebar-revision;
                             changed measure=>{
                                 if i==root.history-probe-index {
@@ -1291,7 +1606,8 @@ in-out property <bool> auto-memo;
                 }
                 sidebar-footer:=Rectangle {
                     height:65px;
-                    Rectangle{height:1px;background:Skin.line;}
+                    Rectangle{y:0px;height:1px;background:Skin.line;}
+                    Rectangle{y:36px;height:1px;background:Skin.line;}
                     VerticalLayout {
                         padding-top:6px; spacing:4px;
                         project-select:=SidebarProjectPicker{
@@ -1299,7 +1615,17 @@ in-out property <bool> auto-memo;
                             checkable:true; checked:root.sidebar-popup==1;
                             enabled:root.sidebar-expanded && root.page==0 && !root.busy; hit=>{root.sidebar-show(1);}
                         }
-                        sidebar-status-row:=HorizontalLayout {height:26px; spacing:3px;
+                        sidebar-status-row:=HorizontalLayout {height:26px;spacing:root.compact ? 1px : 5px;
+                            Rectangle {
+                                width:24px; accessible-role:text; accessible-label:root.status;
+                                Tooltip {SidebarHint{label:root.status;}}
+                                Rectangle{x:4px;y:5px;width:16px;height:16px;border-radius:8px;background:root.online ? #22C55E26 : transparent;}
+                                sidebar-status-dot:=Rectangle {
+                                    x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+                                    width:8px;height:8px;border-radius:4px;background:root.loaded ? #22C55E : root.online ? #22C55E : Skin.muted;
+                                }
+                            }
+                            Rectangle{horizontal-stretch:1;min-width:0px;}
                             sidebar-backup-button:=SidebarIcon{width:28px; tip:"Backup"; svg-icon:@image-url("icons/sidebar-backup.svg");
                                 enabled:root.sidebar-expanded && root.page==0 && !root.busy && !root.missing;hit=>{root.action("backup");}}
                             sidebar-settings:=SidebarIcon{width:28px;tip:"Configurações";svg-icon:@image-url("icons/settings-gear.svg");
@@ -1309,15 +1635,6 @@ in-out property <bool> auto-memo;
                                 enabled:root.sidebar-expanded && root.page==0;hit=>{root.sidebar-show(2);}}
                             sidebar-quit-button:=SidebarIcon{width:28px;tip:"Sair";svg-icon:@image-url("icons/sidebar-exit.svg");
                                 enabled:root.sidebar-expanded && root.page==0 && !root.busy;hit=>{root.shell-command("quit");}}
-                            Rectangle{horizontal-stretch:1;min-width:0px;}
-                            Rectangle {
-                                width:14px; accessible-role:text; accessible-label:root.status;
-                                Tooltip {SidebarHint{label:root.status;}}
-                                sidebar-status-dot:=Rectangle {
-                                    x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
-                                    width:7px;height:7px;border-radius:4px;background:root.loaded ? #84cfa9 : root.online ? Skin.amber : Skin.muted;
-                                }
-                            }
                         }
                     }
                 }
@@ -1340,39 +1657,53 @@ in-out property <bool> auto-memo;
                     if !root.empty-chat: Text {
                         height:root.compact ? 26px : 31px;
                         text:root.conversation-title!="" ? root.conversation-title : "Nova conversa";
-                        min-width:0px; color:Skin.text; font-size:root.compact ? 18px : 22px;
+                        min-width:0px; color:Skin.text; font-size:root.compact ? 16px : 18px;
                         font-weight:650; overflow:elide; vertical-alignment:center;
                     }
                     tab-bar:=HorizontalLayout {
-                        height:30px; spacing:4px;
+                        visible:!root.center-prompt || root.research-panel-open || root.task-present;
+                        height:self.visible ? 30px : 0px; spacing:4px;
                         CenterY { width:62px;
                             tab-chat:=FocusBtn {height:28px; label:"Chat"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==0;
                                 enabled:root.page==0; accessible-label:"Aba Chat"; hit=>{root.conversation-view=0;}}
                         }
                         CenterY { width:88px;
-                            tab-trail:=FocusBtn {height:28px; label:"Trajetória"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==1;
+                            tab-trail:=FocusBtn {height:28px; label:"Atividade"; label-size:12px; side-pad:5px; checkable:true; checked:root.conversation-view==1;
                                 enabled:root.page==0; accessible-label:"Aba Trajetória"; hit=>{root.conversation-view=1;}}
                         }
                         CenterY { width:100px;
-                            tab-stats:=FocusBtn {height:28px; label:"Estatísticas"; label-size:13px; side-pad:5px; checkable:true; checked:root.conversation-view==2;
+                            tab-stats:=FocusBtn {height:28px; label:"Métricas"; label-size:12px; side-pad:5px; checkable:true; checked:root.conversation-view==2;
                                 enabled:root.page==0; accessible-label:"Aba Estatísticas"; hit=>{root.conversation-view=2;}}
                         }
                         Rectangle{horizontal-stretch:1;min-width:0px;}
-                        CenterY {width:82px;
+                        CenterY {width:128px;
                             research-toggle:=FocusBtn{height:28px; label:"Pesquisa"; label-size:12px; side-pad:4px;checkable:true;
                                 checked:root.research-panel-open;enabled:root.page==0;
-                                accessible-label:root.research-panel-open ? "Recolher painel de pesquisa" : "Abrir painel de pesquisa";
+                                accessible-label:root.research-panel-open ? "Recolher atividade de pesquisa" : "Abrir atividade de pesquisa";
                                 hit=>{root.action("research-panel-toggle");}}
                         }
                     }
-                    Rectangle{height:1px;background:Skin.line;}
+                    Rectangle{height:tab-bar.visible ? 1px : 0px;background:Skin.line;}
+                    if root.site-url!="": Rectangle{
+                        height:40px;border-radius:8px;background:#1c322e;
+                        HorizontalLayout{padding:5px;spacing:5px;
+                            Caption{text:root.compact ? root.site-url : "Prévia local   ·   "+root.site-url; color:#b6ebd5;horizontal-stretch:1;min-width:0px;font-size:12px;}
+                            FocusBtn{height:30px;width:79px;label:"Abrir site";label-size:12px;selected:true;enabled:root.page==0;hit=>{root.action("local-site-open");}}
+                            FocusBtn{height:30px;width:92px;label:"Copiar link";label-size:12px;enabled:root.page==0;hit=>{root.action("local-site-copy");}}
+                            FocusBtn{height:30px;width:84px;label:"Encerrar";label-size:12px;destructive:true;enabled:root.page==0;hit=>{root.action("local-site-stop");}}
+                        }
+                    }
                     body-area:=Rectangle {vertical-stretch:1; min-height:0px;
                         chat-axis:=Rectangle {
                             x:(parent.width - self.width)/2; y:0px;
-                            width:min(780px,parent.width); height:parent.height;
+                            width:min(root.center-prompt && !root.task-present ? 692px : 780px,parent.width); height:parent.height;
                             VerticalLayout {spacing:root.compact ? 3px : root.center-prompt ? 6px : 4px;
-                    if root.conversation-view==0 && root.task-present: Rectangle {
-                        height:((root.task-research-active || root.task-research-balance!="") ? 125px : 108px)+(root.task-summary-runs.length>0 ? 24px : 0px);
+                    if root.conversation-view==0 && root.task-present && !root.project-card && !(root.working && root.activity-present): run-card:=Rectangle {
+                        private property <bool> expanded:false;
+                        private property <bool> offers-task-site:root.task-preview-available && root.site-url=="";
+                        height:57px + (self.offers-task-site ? (root.task-objective=="" ? 13px : 31px) : 0px) + (root.task-activity!="" && root.task-mood!="complete" ? 17px : 0px)
+                            + (root.task-mood=="complete" || root.task-mood=="failure" ? 24px : 0px)
+                            + (run-card.expanded ? 19px + ((root.task-research-active || root.task-research-balance!="") ? 17px : 0px) : 0px);
                         background:Skin.panel;
                         border-width:root.task-mood=="failure" ? 1px : 0px;
                         border-color:#e4738640;
@@ -1387,13 +1718,13 @@ in-out property <bool> auto-memo;
                                 CenterY { width:8px;
                                     task-dot:=Rectangle {
                                         height:8px; border-radius:4px;
-                                        background:root.task-mood=="failure" ? #ff8899 : root.task-mood=="complete" ? #8cddb8 : root.task-mood=="paused" ? #ffce96 : #ff986d;
+                                        background:root.task-mood=="failure" ? #ff8899 : root.task-mood=="complete" ? #22C55E : root.task-mood=="paused" ? #ffce96 : #A1A1AA;
                                     }
                                 }
-                                Caption{text:root.task-phase; color:root.task-mood=="failure" ? Skin.danger-text : Skin.text; font-size:12px; font-weight:700; horizontal-stretch:1;min-width:0px;}
+                                Caption{text:root.task-mood=="failure" ? "Tarefa não concluída" : root.task-phase; color:root.task-mood=="failure" ? Skin.danger-text : Skin.text; font-size:12px; font-weight:700; horizontal-stretch:1;min-width:0px;}
                                 Caption{text:root.task-elapsed; font-family:"Consolas"; font-size:12px; color:Skin.body;}
                                 if root.task-resumable: FocusBtn{
-                                    width:122px; height:22px; primary:true; side-pad:4px; label-size:12px;
+                                    width:122px; height:22px; selected:true; side-pad:4px; label-size:12px;
                                     label:"Retomar tarefa"; enabled:root.page==0 && !root.busy;
                                     property <int> probe:root.task-focus-probe;
                                     changed probe=>{self.focus-control();root.task-focus-checked=self.focused;}
@@ -1402,34 +1733,53 @@ in-out property <bool> auto-memo;
                                 }
                                 FocusBtn {
                                     width:82px; height:22px; side-pad:4px; label-size:11px; selected:true;
-                                    label:"Atividade"; accessible-label:"Revisar atividade, artefatos e fontes da tarefa";
+                                    label:root.task-mood=="complete" ? "Entrega" : root.task-mood=="failure" ? "Ver erro" : "Atividade"; accessible-label:"Ver detalhes, arquivos e fontes da tarefa";
                                     enabled:root.page==0 && !root.busy; hit=>{root.action("task-details");}
                                 }
                             }
-                            Caption{text:root.task-objective; font-size:12px; color:Skin.body; height:15px;}
-                            Caption{text:root.task-activity; font-size:11px; color:Skin.muted; height:14px;}
-                            Caption{text:root.task-budget; font-size:11px; color:#c7cbd8; height:14px;}
-                            if root.task-summary-runs.length==0: Caption{text:root.task-summary; font-size:11px; color:#d3dcef; height:14px;}
-                            if root.task-summary-runs.length>0: MixedLocalText{
+                            if !run-card.offers-task-site || root.task-objective!="": Caption{text:root.task-objective; font-size:12px; color:Skin.body; height:15px;}
+                            if run-card.offers-task-site: HorizontalLayout {
+                                height:28px; spacing:8px; alignment:start;
+                                FocusBtn {
+                                    width:146px; height:28px; selected:true; side-pad:8px; label-size:12px;
+                                    border-width:self.focused && self.enabled ? 2px : 0px;
+                                    label:"Abrir site da tarefa"; enabled:root.page==0 && !root.busy;
+                                    accessible-description:"Inicia a hospedagem local do arquivo verificado da tarefa.";
+                                    hit=>{root.action("task-preview");}
+                                }
+                                Caption{text:"Arquivo verificado · hospedagem local"; color:Skin.body; font-size:12px;}
+                            }
+                            if root.task-activity!="" && root.task-mood!="complete": Caption{text:root.task-activity; font-size:11px; color:root.task-mood=="failure" ? Skin.body : Skin.muted; height:14px;}
+                            if root.task-mood=="complete" || root.task-mood=="failure": FocusBtn{
+                                label:run-card.expanded ? "Recolher informações técnicas" : "Informações técnicas";
+                                left:true;side-pad:3px;height:21px;label-size:11px;enabled:root.page==0;
+                                hit=>{run-card.expanded=!run-card.expanded;}
+                            }
+                            if run-card.expanded: Caption{text:root.task-budget; font-size:11px; color:Skin.body; height:16px;}
+                            if root.task-mood=="complete" && root.task-summary-runs.length==0: Caption{text:root.task-summary; font-size:11px; color:#d3dcef; height:14px;}
+                            if root.task-mood=="complete" && root.task-summary-runs.length>0: MixedLocalText{
                                 plain:root.task-summary; rich:root.task-summary-rich; runs:root.task-summary-runs;
-                                font-size:11px; foreground:#d3dcef; max-lines:3;
+                                font-size:11px; foreground:#d3dcef; max-lines:1;
                                 enabled:root.page==0; focus-id:root.qa-s17-focus-target; focus-rev:root.qa-s17-focus-rev;
                                 reveal(id)=>{root.open-local(id);}
                                 focused-id(id)=>{root.qa-s17-focused-id=id;}
                             }
-                            if root.task-research-active || root.task-research-balance!="": FullNumber{
+                            if run-card.expanded && (root.task-research-active || root.task-research-balance!=""): FullNumber{
                                 text:root.task-research-balance!="" ? root.task-research-balance :
                                     "Pesquisa pública autorizada neste turno · somente busca/leitura";
-                                color:root.task-research-consolidating ? #ffcf9f : #a2dfc1;
+                                color:root.task-research-consolidating ? #D4D4D8 : #A1A1AA;
                                 font-size:11px; height:15px; min-width:0px;
                                 changed fits=>{root.task-research-balance-fit=self.fits;}
                             }
                         }
                     }
-                    if root.conversation-view==0 && root.activity-present: ActivityPanel{
+                    if root.conversation-view==0 && root.activity-present && (root.working || !root.task-present): ActivityPanel{
                         rows:root.live-activity; phase:root.live-activity-state;
                         waiting:root.live-activity-wait; summary:root.live-activity-summary;
-                        active:root.working && root.live-activity-state!="";
+                        elapsed:root.task-present ? root.task-elapsed : "";
+                        objective:root.task-present ? root.task-objective : "";
+                        budget:root.task-present ? root.task-budget : "";
+                        active:root.working;
                         compact:root.height<650px; enabled:root.page==0;
                         focus-id:root.qa-s17-focus-target; focus-rev:root.qa-s17-focus-rev;
                         scroll-rev:root.qa-s17-scroll-rev; measure-rev:root.qa-s17-measure-rev;
@@ -1445,15 +1795,28 @@ in-out property <bool> auto-memo;
                         min-height:0px; max-height:root.center-prompt ? 0px : chat-axis.height;
                         vertical-stretch:root.center-prompt ? 0 : 1; visible:!root.center-prompt;
                     feed:=ScrollView{x:0px;y:0px;width:parent.width+12px;height:parent.height;horizontal-scrollbar-policy:always-off;content-x:0px;visible:root.conversation-view==0 && root.turns.length>0;
-                        chat-messages:=VerticalLayout{x:0px;y:0px;width:chat-axis.width;alignment:start;spacing:14px;padding-top:8px;padding-bottom:8px;
-                            for msg[i] in root.turns: Rectangle{background:msg.mine ? Skin.panel : transparent; border-radius:10px;
-                                VerticalLayout{padding:root.compact ? 10px : 16px; spacing:8px;
+                        chat-messages:=VerticalLayout{x:0px;y:0px;width:chat-axis.width;alignment:start;spacing:root.compact ? 8px : 11px;padding-top:7px;padding-bottom:7px;
+                            for msg[i] in root.turns: HorizontalLayout {
+                                alignment:msg.mine ? end : start;
+                                bubble:=Rectangle {
+                                    private property <bool> waiting:root.busy && !msg.mine && i==root.turns.length - 1 && msg.body=="";
+                                    visible:!self.waiting || (!root.task-present && !root.activity-present);
+                                    width:msg.mine ? min(530px,parent.width * 0.82) : parent.width;
+                                    background:msg.mine ? Skin.user-bubble : transparent; border-radius:10px;
+                                    border-width:msg.mine ? 1px : 0px; border-color:Skin.user-bubble-line;
+                                VerticalLayout{padding:root.compact ? 9px : 13px; spacing:6px;
                                     HorizontalLayout{height:26px;
-                                        Text{vertical-alignment:center;text:msg.author;color:msg.mine ? Skin.muted : Skin.text;font-weight:600;font-size:13px;}
+                                        if !msg.mine: CenterY{width:17px;Logo{artwork:root.brand-icon;height:17px;}}
+                                        if !msg.mine: Text{text:"  Gume";vertical-alignment:center;color:Skin.text;font-weight:600;font-size:13px;}
+                                        if msg.mine: Text{vertical-alignment:center;text:"Você";color:#d6d8df;font-weight:600;font-size:12px;}
                                         if msg.timestamp!="": Caption{text:"  •  "+msg.timestamp;font-size:12px;}
+                                        if bubble.waiting: Text{
+                                            text:"●   À espera do modelo"; color:#F4F4F5;
+                                            vertical-alignment:center; font-size:13px; font-weight:600;
+                                        }
                                         Rectangle{horizontal-stretch:1;}
-                                        Btn{
-                                            width:92px;height:26px;label:"Copiar";hit=>{root.copy(i);}
+                                        if !bubble.waiting: Btn{
+                                            width:92px;height:26px;label:msg.mine ? "Copiar" : "Copiar texto";label-size:msg.mine ? 14px : 13px;hit=>{root.copy(i);}
                                             property <int> probe:i==root.turns.length - 1 ? root.qa-s17-measure-rev : 0;
                                             changed probe=>{
                                                 if probe>0 {
@@ -1463,25 +1826,26 @@ in-out property <bool> auto-memo;
                                             }
                                         }
                                     }
-                                    if !msg.mine && msg.reasoning!="": thinking:=VerticalLayout {
-                                        property <bool> expanded:false;
-                                        spacing:5px;
-                                        FocusBtn {
-                                            height:27px; left:true; label-size:12px; selected:true; enabled:root.page==0;
-                                            label:(thinking.expanded ? "▾ " : "▸ ")+(msg.reasoning-label!="" ? msg.reasoning-label : "Raciocínio do modelo");
-                                            accessible-label:thinking.expanded ? "Recolher raciocínio do modelo" : "Expandir raciocínio do modelo";
-                                            hit=>{thinking.expanded=!thinking.expanded;}
-                                        }
-                                        if thinking.expanded: Rectangle {
-                                            background:Skin.panel;border-radius:8px;
-                                            VerticalLayout {
-                                                padding:9px;
-                                                Text{text:msg.reasoning;color:#c4c7d0;font-size:13px;wrap:char-wrap;vertical-alignment:top;}
+                                    if !bubble.waiting && msg.blocks.length==0 && msg.digest=="": Text{text:msg.body;wrap:word-wrap;color:#e9ebef;font-size:15px;overflow:clip;}
+                                    if msg.digest!="": Rectangle {
+                                        border-radius:12px;background:#191b1f;border-width:1px;border-color:#32353a;
+                                        VerticalLayout{padding:14px;spacing:9px;
+                                            Caption{text:root.working && i==root.turns.length - 1 ? "Preparando resposta…" : msg.hostable ? "HTML desta mensagem" : root.agent ? "Resumo" : "Proposta no Chat"; color:Skin.silver;font-size:13px;font-weight:600;}
+                                            Text{text:msg.digest;color:Skin.text;font-size:14px;wrap:word-wrap;min-width:0px;overflow:elide;}
+                                            if msg.hostable: Text{text:"Hospedagem local temporária. Abra somente conteúdo confiável.";color:Skin.body;font-size:12px;wrap:word-wrap;}
+                                            HorizontalLayout{height:32px;spacing:8px;alignment:start;
+                                                FocusBtn{height:32px;width:126px;selected:true;label-size:12px;label:msg.revealed ? "Ocultar código" : "Ver código";enabled:root.page==0 && !root.busy;hit=>{root.action("code-view:"+i);}}
+                                                if msg.hostable && root.site-url=="": FocusBtn{
+                                                    height:32px;width:148px;accent:true;label-size:12px;label:"Prévia do código";
+                                                    border-width:self.focused && self.enabled ? 2px : 0px;
+                                                    accessible-description:"Inicia a hospedagem local do HTML desta mensagem.";
+                                                    enabled:root.page==0 && !root.busy;hit=>{root.action("local-host:"+i);}
+                                                }
+                                                if !msg.hostable && !root.agent && msg.has-html: FocusBtn{height:32px;width:156px;selected:true;label-size:12px;label:"Preparar prévia";enabled:root.page==0 && !root.busy && root.draft=="" && !root.image-attached;hit=>{root.action("site-draft:"+i);edit.focus();}}
                                             }
                                         }
                                     }
-                                    if msg.blocks.length==0: Text{text:msg.body;wrap:word-wrap;color:#e9ebef;font-size:15px;overflow:clip;}
-                                    for block[k] in msg.blocks: VerticalLayout {
+                                    for block[k] in msg.digest=="" || msg.revealed ? msg.blocks : []: VerticalLayout {
                                         if block.code: CodeCard {
                                             language:block.language; body:block.text; enabled:root.page==0;
                                             copy-code=>{root.copy-block(i,k);}
@@ -1501,6 +1865,123 @@ in-out property <bool> auto-memo;
                                             }
                                         }
                                     }
+                                    if !msg.mine && msg.articles.length>0: VerticalLayout {
+                                        spacing:6px;
+                                        for art[j] in msg.articles: article:=Rectangle {
+                                            height:art.summary!="" ? 68px : 53px;
+                                            background:Skin.panel; border-width:1px; border-radius:9px; border-color:Skin.line;
+                                            property <bool> has-preview:art.has-image && art.image.width>0;
+                                            property <bool> can-open:art.source-index>=0 && art.source-index<msg.sources.length;
+                                            property <int> measure:root.qa-s18-center-revision;
+                                            changed measure=>{
+                                                root.qa-preview-card(i,j,self.has-preview,self.can-open);
+                                                root.qa-preview-card-hit(i,j,self.absolute-position.x+self.width/2,self.absolute-position.y+self.height/2);
+                                            }
+                                            HorizontalLayout {
+                                                padding:7px; spacing:8px;
+                                                if article.has-preview: Rectangle {
+                                                    width:root.compact ? 65px : 82px; border-radius:6px; clip:true; background:Skin.recessed;
+                                                    Image{width:parent.width;height:parent.height;source:art.image;image-fit:cover;}
+                                                }
+                                                VerticalLayout {
+                                                    alignment:center; spacing:1px; min-width:0px;
+                                                    Text{text:art.title!="" ? art.title : art.domain;color:Skin.text;font-size:14px;font-weight:600;overflow:elide;wrap:no-wrap;}
+                                                    if art.domain!="" || (article.has-preview && !article.can-open): Caption{
+                                                        text:art.domain+(article.has-preview && !article.can-open ? (art.domain!="" ? " · Ilustração" : "Imagem ilustrativa") : "");
+                                                        font-size:11px;color:#A1A1AA;
+                                                    }
+                                                    if art.summary!="": Caption{text:art.summary;color:Skin.body;font-size:12px;}
+                                                }
+                                                if article.can-open: Text{
+                                                    width:16px; text:"›"; color:#A1A1AA; font-size:19px;
+                                                    vertical-alignment:center;horizontal-alignment:center;
+                                                }
+                                            }
+                                            if article.can-open: FocusBtn {
+                                                width:parent.width; height:parent.height; background:transparent; enabled:!root.busy && root.page==0;
+                                                accessible-label:"Abrir fonte: "+(art.title!="" ? art.title : art.domain)+(art.domain!="" ? " em "+art.domain : "");
+                                                hit=>{root.open-source(i,art.source-index);}
+                                            }
+                                        }
+                                    }
+                                    if !msg.mine && msg.can-restore: FocusBtn{
+                                        height:27px; left:true; label-size:12px; selected:true;
+                                        label:"Voltar ao início deste turno"; enabled:root.page==0 && !root.busy;
+                                        hit=>{root.restore-turn(i);}
+                                    }
+                                    if !msg.mine && !root.agent && root.can-regenerate && i==root.turns.length - 1: HorizontalLayout {
+                                        height:27px;spacing:6px;alignment:start;
+                                        FocusBtn{width:100px;height:27px;label-size:12px;label:"Refazer";
+                                            enabled:root.page==0 && !root.busy;hit=>{root.regenerate();}}
+                                        FocusBtn{width:145px;height:27px;label-size:12px;label:"Editar pedido";accessible-label:"Editar última mensagem";
+                                            enabled:root.page==0 && !root.busy;hit=>{root.edit-last();edit.focus();}}
+                                    }
+                                    if !msg.mine && msg.sources.length > 0: sources-panel:=VerticalLayout {
+                                        property <bool> expanded:root.qa-preview-source-fixture-open;
+                                        padding-top:5px; spacing:3px;
+                                        Rectangle{height:1px;}
+                                        FocusBtn{
+                                            height:28px;left:true;selected:true;enabled:root.page==0;
+                                            label:(sources-panel.expanded ? "▾  Fontes" : "▸  Fontes")+" · "+msg.sources.length;
+                                            accessible-label:sources-panel.expanded ? "Recolher fontes consultadas" : "Expandir fontes consultadas";
+                                            hit=>{sources-panel.expanded=!sources-panel.expanded;}
+                                        }
+                                        if sources-panel.expanded: VerticalLayout {
+                                            spacing:3px;
+                                            for source[j] in msg.sources: source-line:=HorizontalLayout {
+                                                property <int> center-rev:root.qa-s18-center-revision;
+                                                changed center-rev => { root.qa-s18-row({name:"source-pill",row-top:self.absolute-position.y,row-height:self.height,
+                                                    item-top:source-pill.absolute-position.y,item-height:source-pill.height}); }
+                                                height:28px; spacing:6px;
+                                                CenterY { width:83px;
+                                                    source-pill:=Rectangle {
+                                                        height:23px; border-radius:6px;
+                                                        background:source.label=="oficial" ? #27272A : Skin.raised;
+                                                        Caption {
+                                                            text:source.label=="repositorio" ? "repositório" : source.label;
+                                                            width:parent.width; height:parent.height; horizontal-alignment:center; color:source.label=="oficial" ? #D4D4D8 : #d6dce8;
+                                                        }
+                                                    }
+                                                }
+                                                FocusBtn {
+                                                    height:28px; min-width:0px; left:true; enabled:!root.busy && root.page==0;
+                                                    label:source.title!="" ? source.title : source.domain;
+                                                    accessible-label:"Abrir fonte "+source.label+": "+self.label+" em "+source.domain+(source.from-cache ? " (cache)" : "");
+                                                    hit=>{root.open-source(i,j);}
+                                                }
+                                                Caption {width:112px; text:source.domain;}
+                                                if source.from-cache: Caption {width:45px; text:"(cache)";}
+                                            }
+                                        }
+                                    }
+                                    if !msg.mine && (root.b4-allow-inspect || root.b4-allow-verify || msg.activity-summary!="" || msg.metrics!="" || msg.reasoning!=""): detail-panel:=VerticalLayout {
+                                        property <bool> expanded:root.qa-preview-details-fixture-open;
+                                        spacing:5px;
+                                        FocusBtn {
+                                            height:28px; left:true; enabled:root.page==0; label-size:12px;
+                                            label:detail-panel.expanded ? "▾  Detalhes" : "▸  Detalhes";
+                                            accessible-label:detail-panel.expanded ? "Recolher detalhes da resposta" : "Expandir detalhes da resposta";
+                                            hit=>{detail-panel.expanded=!detail-panel.expanded;}
+                                        }
+                                        if detail-panel.expanded: VerticalLayout {
+                                            spacing:5px;
+                                    if !msg.mine && msg.reasoning!="": thinking:=VerticalLayout {
+                                        property <bool> expanded:false;
+                                        spacing:5px;
+                                        FocusBtn {
+                                            height:27px; left:true; label-size:12px; selected:true; enabled:root.page==0;
+                                            label:(thinking.expanded ? "▾ " : "▸ ")+(msg.reasoning-label!="" ? msg.reasoning-label : "Raciocínio do modelo");
+                                            accessible-label:thinking.expanded ? "Recolher raciocínio do modelo" : "Expandir raciocínio do modelo";
+                                            hit=>{thinking.expanded=!thinking.expanded;}
+                                        }
+                                        if thinking.expanded: Rectangle {
+                                            background:Skin.panel;border-radius:8px;
+                                            VerticalLayout {
+                                                padding:9px;
+                                                Text{text:msg.reasoning;color:#c4c7d0;font-size:13px;wrap:char-wrap;vertical-alignment:top;}
+                                            }
+                                        }
+                                    }
                                     if !msg.mine && msg.activity-summary!="": ActivityPanel{
                                         rows:msg.activity; summary:msg.activity-summary; compact:root.height<650px;
                                         enabled:root.page==0; focus-id:root.qa-s17-focus-target;focus-rev:root.qa-s17-focus-rev;
@@ -1517,62 +1998,27 @@ in-out property <bool> auto-memo;
                                         }
                                     }
                                     if !msg.mine && msg.metrics!="": Caption{text:msg.metrics;height:17px;color:Skin.muted;}
-                                    if !msg.mine && msg.can-restore: FocusBtn{
-                                        height:27px; left:true; label-size:12px; selected:true;
-                                        label:"Voltar ao início deste turno"; enabled:root.page==0 && !root.busy;
-                                        hit=>{root.restore-turn(i);}
+                                    if root.b4-allow-inspect || root.b4-allow-verify: HorizontalLayout { spacing:5px;
+                                        if root.b4-allow-inspect: FocusBtn{height:28px; left:true; label-size:12px; selected:true;
+                                            label:"Ver desempenho"; enabled:root.page==0 && !root.busy; hit=>{root.b4-inspect(i);}}
+                                        if root.b4-allow-verify: FocusBtn{height:28px; left:true; label-size:12px; selected:true;
+                                            label:"Verificar resposta"; enabled:root.page==0 && !root.busy; hit=>{root.b4-verify(i);}}
                                     }
-                                    if !msg.mine && !root.agent && root.can-regenerate && i==root.turns.length - 1: HorizontalLayout {
-                                        height:27px;spacing:6px;alignment:start;
-                                        FocusBtn{width:100px;height:27px;selected:true;label-size:12px;label:"Regenerar";
-                                            enabled:root.page==0 && !root.busy;hit=>{root.regenerate();}}
-                                        FocusBtn{width:145px;height:27px;selected:true;label-size:12px;label:"Editar mensagem";accessible-label:"Editar última mensagem";
-                                            enabled:root.page==0 && !root.busy;hit=>{root.edit-last();edit.focus();}}
-                                    }
-                                    if !msg.mine && msg.sources.length > 0: sources-panel:=VerticalLayout {
-                                        property <bool> expanded: msg.sources.length <= 3;
-                                        padding-top:5px; spacing:3px;
-                                        Rectangle{height:1px;}
-                                        FocusBtn{
-                                            height:28px;left:true;selected:true;enabled:root.page==0;
-                                            label:sources-panel.expanded ? "▾  Fontes consultadas" : "▸  Fontes consultadas";
-                                            accessible-label:sources-panel.expanded ? "Recolher fontes consultadas" : "Expandir fontes consultadas";
-                                            hit=>{sources-panel.expanded=!sources-panel.expanded;}
-                                        }
-                                        if sources-panel.expanded: VerticalLayout {
-                                            spacing:3px;
-                                            for source[j] in msg.sources: source-line:=HorizontalLayout {
-                                                property <int> center-rev:root.qa-s18-center-revision;
-                                                changed center-rev => { root.qa-s18-row({name:"source-pill",row-top:self.absolute-position.y,row-height:self.height,
-                                                    item-top:source-pill.absolute-position.y,item-height:source-pill.height}); }
-                                                height:28px; spacing:6px;
-                                                CenterY { width:83px;
-                                                    source-pill:=Rectangle {
-                                                        height:23px; border-radius:6px;
-                                                        background:source.label=="oficial" ? #253b35 : Skin.raised;
-                                                        Caption {
-                                                            text:source.label=="repositorio" ? "repositório" : source.label;
-                                                            width:parent.width; height:parent.height; horizontal-alignment:center; color:source.label=="oficial" ? #a4ecc8 : #d6dce8;
-                                                        }
-                                                    }
-                                                }
-                                                FocusBtn {
-                                                    height:28px; min-width:0px; left:true; enabled:!root.busy && root.page==0;
-                                                    label:source.title!="" ? source.title : source.domain;
-                                                    accessible-label:"Abrir fonte "+source.label+": "+self.label+" em "+source.domain+(source.from-cache ? " (cache)" : "");
-                                                    hit=>{root.open-source(i,j);}
-                                                }
-                                                Caption {width:112px; text:source.domain;}
-                                                if source.from-cache: Caption {width:45px; text:"(cache)";}
-                                            }
                                         }
                                     }
+                                }
                                 }
                             }
                         }
                     }
                     trajectory-stage:=VerticalLayout {
                         visible:root.conversation-view==1; x:0px; y:0px; width:parent.width; height:parent.height; spacing:6px;
+                        if root.b4-interrupted && !root.busy: HorizontalLayout { spacing:4px;
+                            if root.b4-allow-inspect: FocusBtn{height:26px; label:"Ver desempenho da interrupção";
+                                enabled:root.page==0; selected:true; hit=>{root.b4-inspect(-1);}}
+                            if root.b4-allow-verify: FocusBtn{height:26px; label:"Verificar interrupção";
+                                enabled:root.page==0; selected:true; hit=>{root.b4-verify(-1);}}
+                        }
                         HorizontalLayout {height:26px; spacing:6px;
                             Text{text:"Trajetória"; font-size:18px; font-weight:650; color:Skin.text; vertical-alignment:center; horizontal-stretch:1;}
                             if root.trajectory-page-count>1: Caption{text:"Página "+(root.trajectory-page+1)+" de "+root.trajectory-page-count; min-width:75px; horizontal-alignment:right;}
@@ -1651,25 +2097,94 @@ in-out property <bool> auto-memo;
                     }
                 }
                 Rectangle {min-height:0px;max-height:root.center-prompt ? chat-axis.height : 0px;vertical-stretch:root.center-prompt ? 1 : 0;}
+                if root.project-card: Rectangle {
+                    height:209px;background:#18181B;border-radius:15px;
+                    border-width:1px;border-color:#393d47;clip:true;
+                    VerticalLayout {
+                        padding:20px;spacing:9px;
+                        HorizontalLayout{height:22px;spacing:9px;
+                            CenterY{width:8px;Rectangle{width:8px;height:8px;border-radius:4px;background:Skin.silver;}}
+                            Caption{text:root.task-phase;color:Skin.silver;font-size:13px;font-weight:650;horizontal-stretch:1;min-width:0px;}
+                            Caption{text:root.sidebar-active-project;font-size:12px;color:#c8ced8;max-width:165px;}
+                        }
+                        Text{text:root.task-objective;vertical-alignment:center;height:50px;wrap:word-wrap;overflow:elide;color:Skin.text;font-size:19px;font-weight:600;}
+                        HorizontalLayout{height:20px;spacing:14px;
+                            Caption{text:root.project-evidence;color:Skin.body;font-size:12px;min-width:0px;horizontal-stretch:1;}
+                        }
+                        HorizontalLayout{spacing:10px;height:34px;
+                            FocusBtn{width:148px;height:34px;primary:true;accent:true;label:"Retomar tarefa";label-size:13px;
+                                enabled:root.page==0 && !root.busy; hit=>{root.action("task-resume");}}
+                            FocusBtn{width:138px;height:34px;label:"Ver critérios";label-size:13px;selected:true;
+                                enabled:root.page==0 && !root.busy;hit=>{root.action("task-details");}}
+                            Rectangle{horizontal-stretch:1;min-width:0px;}
+                            Caption{text:root.task-elapsed;font-family:"Consolas";color:Skin.muted;font-size:12px;}
+                        }
+                    }
+                }
+                if root.center-prompt && !root.task-present && !root.image-attached && chat-axis.height>470px && root.composer-menu==0: HorizontalLayout {
+                    property <length> mark-size:min(112px,max(56px,(chat-axis.height - 470px) * 0.5));
+                    alignment:center; height:self.mark-size+15px;
+                    VerticalLayout {width:parent.mark-size;Logo{artwork:root.brand-icon;height:parent.width;} Rectangle{height:15px;}}
+                }
                 home-greeting:=Text {
-                    visible:root.center-prompt;
-                    height:root.center-prompt ? (root.compact ? 37px : 47px) : 0px;
-                    text:"Como posso ajudar?";
-                    color:Skin.text; font-size:root.compact ? 25px : 31px;
+                    visible:root.center-prompt && !root.task-present;
+                    height:root.center-prompt && !root.task-present ? (root.compact ? 37px : 47px) : 0px;
+                    text:root.agent ? (root.project-mode ? "Qual é o objetivo do projeto?" : "O que vamos mudar?") : "O que vamos construir?";
+                    color:Skin.text; font-size:root.compact ? 24px : 32px;
                     font-weight:650; horizontal-alignment:center; vertical-alignment:center;
                     accessible-role:text; accessible-label:self.text;
                 }
-                if root.note!="": Text{
-                    text:root.note;color:#ffba9b;font-size:13px;wrap:word-wrap;
-                    max-height:42px;overflow:elide;
+                if root.show-starters: HorizontalLayout {
+                    spacing:14px; height:116px;padding-top:20px;
+                    Starter {width:(chat-axis.width - 28px)/3; height:96px;title:"Abrir projeto";hint:"Trabalhar em uma pasta";tag:"AGENTE";
+                        enabled:root.page==0 && !root.busy;hit=>{root.action("folder");}}
+                    Starter {width:(chat-axis.width - 28px)/3; height:96px;title:"Revisar código";hint:"Encontrar falhas";tag:"REVISÃO";
+                        enabled:root.page==0 && !root.busy;hit=>{root.draft="Revise este código. Cite os trechos com problemas, o impacto e como reproduzir cada falha. ";edit.focus();edit.set-selection-offsets(92,92);}}
+                    Starter {width:(chat-axis.width - 28px)/3; height:96px;title:"Planejar";hint:"Dividir em etapas";tag:"PLANO";
+                        enabled:root.page==0 && !root.busy;hit=>{root.draft="Organize meu objetivo em etapas. Inclua uma forma de testar cada entrega e indique as dúvidas em aberto. ";edit.focus();edit.set-selection-offsets(106,106);}}
+                }
+                if root.note!="" && !root.qa-folder-link-note-active && !(root.project-card && root.note==root.project-next): ConversationNote {
+                    text:root.note; max-height:42px; overflow:elide;
+                    measure-revision:root.qa-s18-center-revision;
+                    measured(bounds)=>{root.note-bounds=bounds;}
+                }
+                if root.qa-folder-link-note-active: note-row:=HorizontalLayout {
+                    alignment:center; min-width:0px;
+                    ConversationNote {
+                        text:root.note; horizontal-alignment:left; overflow:clip;
+                        // Preferred width is the unwrapped text width. Cap it at the chat axis
+                        // so a long message wraps on word boundaries without an ellipsis.
+                        width:min(note-row.width,self.preferred-width);
+                        measure-revision:root.qa-s18-center-revision;
+                        measured(bounds)=>{root.note-bounds=bounds;}
+                    }
                 }
                 if root.agent && root.looping && root.snapshot-path!="": Caption{
                     text:"Backup · "+root.snapshot-path;height:17px;
                 }
+                 if root.show-starters: Rectangle {height:12px;}
+                 home-actions:=HorizontalLayout {
+                     visible:root.center-prompt && !root.task-present; height:root.center-prompt && !root.task-present ? 32px : 0px;
+                     alignment:center; spacing:8px;padding-top:2px; padding-bottom:2px;
+                     if !root.agent: HomeChoice{width:132px;label:"Modelos locais";svg-icon:@image-url("icons/model.svg");enabled:!root.busy && root.page==0;hit=>{root.action("engine-settings");}}
+                     for choice[i] in root.center-prompt && !root.task-present ? root.quick-actions : []: HomeChoice {
+                         width:root.compact ? 132px : 144px;
+                         label:choice.label; detail:choice.detail; svg-icon:choice.icon;
+                         accessible-label:choice.accessible-title;
+                         enabled:root.page==0 && !root.busy && (!choice.project-needed || !root.missing);
+                         hit=>{root.action(choice.action);edit.focus();}
+                         property <int> measure-revision:root.qa-s18-home-revision;
+                         changed measure-revision=>{root.qa-s18-home-cell(i,self.absolute-position.x,self.absolute-position.y,
+                             self.width,self.height,self.label-fits);}
+                     }
+                 }
+                 Rectangle {min-height:0px;max-height:root.center-prompt ? chat-axis.height : 0px;vertical-stretch:root.center-prompt ? 1 : 0;}
                 if root.page==0 && !root.busy && root.draft.starts-with("/") && root.slash-suggestions.length>0:
                     Rectangle {
-                        height:min(112px, 30px + root.slash-suggestions.length*27px);
-                        background:#222128; border-color:#684d42; border-width:1px; border-radius:10px;
+                         // With a short window and an expanded composer, keep the list scrollable instead of displacing the editor.
+                         height:min(min(112px, 30px + root.slash-suggestions.length*27px),
+                             max(45px, chat-axis.height - composer.height - home-greeting.height - home-actions.height - 88px));
+                        background:#1E1E22; border-color:#3F3F46; border-width:1px; border-radius:10px;
                         VerticalLayout {
                             padding:6px; spacing:2px;
                             Caption{text:"COMANDOS E HABILIDADES"; color:#ffab87; font-size:10px; font-weight:700; height:16px;}
@@ -1686,15 +2201,30 @@ in-out property <bool> auto-memo;
                             }
                         }
                     }
+                 if root.choosing-project: Rectangle {
+                     height:76px;border-radius:12px;background:Skin.panel;border-color:Skin.line;border-width:1px;
+                     VerticalLayout {padding:8px;spacing:5px;
+                         Caption {text:root.compact ? "Escolha a pasta para usar o Agente." : "Levar o rascunho para o Agente? Só ele pode trabalhar nos arquivos.";font-size:13px;color:Skin.text;}
+                         HorizontalLayout {spacing:6px;
+                             FocusBtn{label:"Escolher pasta";width:143px;height:30px;accent:true;label-size:13px;
+                                 enabled:root.page==0;hit=>{root.action("project-draft");}}
+                             FocusBtn{label:"Só responder";width:132px;height:30px;selected:true;label-size:13px;
+                                 enabled:root.page==0 && root.can-submit-prompt;hit=>{root.action("chat-only");}}
+                             Rectangle{horizontal-stretch:1;}
+                             FocusBtn{label:"×";width:32px;height:30px;label-size:16px;accessible-label:"Voltar ao rascunho";
+                                enabled:root.page==0;hit=>{root.action("dismiss-project");edit.focus();}}
+                         }
+                     }
+                 }
                  composer:=Rectangle{
                       private property <length> inset:root.compact ? 8px : 12px;
+                      private property <bool> controls-tight:self.width<640px;
                       private property <length> attachment-height:root.compact ? (root.center-prompt ? 64px : 58px) : 80px;
                       private property <length> attachment-gap:root.image-attached ? self.attachment-height+6px : 0px;
-                      private property <bool> action-below:root.image-attached && self.width<660px;
-                      private property <length> action-gap:self.action-below ? 35px : 0px;
-                      height:(root.compact ? 98px : 116px)+(root.agent ? 28px : 0px)+(root.agent && root.looping ? 31px : 0px)+self.attachment-gap+self.action-gap;
+                      private property <length> menu-height:root.composer-menu==0 ? 0px : root.composer-menu==3 && root.can-review-research-plan ? 65px : 33px;
+                      height:(root.compact ? 101px : 106px)+(root.agent ? 23px : 0px)+(root.agent && root.looping ? 33px : 0px)+self.attachment-gap+(root.composer-menu!=0 ? self.menu-height+6px : 0px);
                       background:Skin.composer; border-width:1px;
-                      border-color:root.image-hovering && root.vision-drop-available() ? #edb67e : (edit.has-focus ? #b48759 : Skin.line); border-radius:12px;
+                      border-color:root.image-hovering && root.vision-drop-available() ? Skin.silver : (edit.has-focus ? #47494f : #33373c); border-radius:12px;
                       animate border-color { duration:root.qa-disable-vision-motion ? 0ms : 150ms; easing:ease-out; }
                       attachment-strip:=HorizontalLayout{
                           x:composer.inset; y:composer.inset; width:composer.width - 2*composer.inset;
@@ -1725,20 +2255,26 @@ in-out property <bool> auto-memo;
                           Rectangle{horizontal-stretch:1;min-width:0px;}
                       }
                       VerticalLayout{
-                          y:composer.attachment-gap; width:composer.width; height:composer.height - self.y - composer.action-gap;
+                          y:composer.attachment-gap; width:composer.width; height:composer.height - self.y;
                           padding:composer.inset; spacing:6px;
                           // The short action buttons must not cap the editor's cross-axis height.
                           prompt-line:=Rectangle {
-                              private property <length> image-button-w:root.compact ? 68px : 80px;
-                              height:(root.compact ? 49px : 59px)-(root.agent ? 2px : 0px)-(root.agent && root.looping ? 2px : 0px);
-                              Rectangle{
-                                  x:0px;y:0px;height:parent.height;
-                                  width:parent.width - (root.image-attached ? 0px : (root.agent ? 85px : 94px + prompt-line.image-button-w));
+                               height:43px;
+                               plus-button:=FocusBtn{
+                                   width:30px;height:30px;x:0px;y:0px;
+                                   label:"+";label-size:20px;side-pad:2px;
+                                   accessible-label:"Anexos e ações rápidas";checkable:true;checked:root.composer-menu==1;
+                                   enabled:root.page==0 && !root.busy;hit=>{root.toggle-composer-menu(1);}
+                               }
+                               Rectangle{
+                                   x:39px;y:0px;height:parent.height;
+                                   width:max(0px,parent.width - self.x);
                                   clip:true;
                                   if root.draft=="": Text{
                                       x:3px;y:3px;
-                                      text:root.image-hovering && root.vision-drop-available() ? "Solte a imagem aqui para anexar." : root.image-attached ? "Imagem anexada. O que você quer saber sobre ela?" : root.agent && root.looping ? "Objetivo do Loop. Digite / para comandos." :
-                                           root.agent ? "Descreva a tarefa do agente. Digite / para comandos." : root.vision-ready ? "Escreva uma mensagem ou solte uma imagem aqui." : "Escreva uma mensagem. Use / para ver os comandos.";
+                                      text:root.image-hovering && root.vision-drop-available() ? "Solte a imagem aqui para anexar." : root.image-attached ? "Imagem anexada. O que você quer saber sobre ela?" : root.agent && root.looping ? "Descreva o objetivo do Loop. Nada começa até enviar." :
+                                           root.agent && root.project-mode ? "Descreva o objetivo do Projeto Autônomo e como verificar o resultado." :
+                                           root.agent ? "Descreva a alteração e como verificar o resultado…" : root.vision-ready ? "Pergunte, descreva uma tarefa ou solte uma imagem…" : "Pergunte ou descreva uma tarefa…";
                                       color:Skin.muted;font-size:14px; overflow:elide;
                                   }
                                   prompt-scroll:=ScrollView{
@@ -1756,13 +2292,6 @@ in-out property <bool> auto-memo;
                                       }
                                   }
                               }
-                              if !root.agent && !root.image-attached: FocusBtn{
-                                  width:prompt-line.image-button-w; height:30px; y:0px;x:prompt-line.width - self.width - 85px;
-                                  label:"Imagem"; label-size:12px; side-pad:4px;
-                                  accessible-label:"Anexar imagem PNG ou JPEG";
-                                  enabled:root.page==0 && !root.busy;
-                                  hit=>{root.action("attach-image");edit.focus();}
-                              }
                           }
                           if root.agent && root.looping: HorizontalLayout{
                               height:27px;spacing:5px;
@@ -1770,107 +2299,239 @@ in-out property <bool> auto-memo;
                               Caption{text:"Ciclos";width:32px;}
                               LineEdit{enabled:root.page==0 && !root.busy;width:49px;input-type:number;text<=>root.cycles;}
                           }
-                          toolbar-main:=HorizontalLayout {
-                              height:27px; spacing:9px;
-                              toolbar-mode:=HorizontalLayout {width:139px; spacing:4px;
-                                  Caption{width:29px;text:"Modo";font-size:11px;horizontal-alignment:center;}
-                                  toolbar-chat:=ComposerPill{width:45px;height:27px;label:"Chat";side-pad:6px;label-size:12px;
-                                      checkable:true;checked:!root.agent;enabled:root.page==0 && !root.busy;
-                                      hit=>{root.action("chat-mode");edit.focus();}}
-                                  toolbar-agent:=ComposerPill{width:57px;height:27px;label:"Agente";side-pad:6px;label-size:12px;
-                                      checkable:true;checked:root.agent;enabled:root.page==0 && !root.busy && !root.missing;
-                                      hit=>{root.action("agent-mode");edit.focus();}}
-                              }
-                              toolbar-web:=HorizontalLayout {width:261px; spacing:4px;
-                                  toolbar-auto:=ComposerPill{width:38px;height:27px;label:"Auto";side-pad:3px;label-size:11px;checkable:true;
-                                      checked:root.internet-level==3; accessible-label:"Pesquisa web automática";enabled:root.page==0 && !root.busy;
-                                      hit=>{root.action("internet-auto");edit.focus();}}
-                                  toolbar-off:=ComposerPill{width:72px;height:27px;label:"Desligada";side-pad:6px;label-size:12px;checkable:true;
-                                      checked:root.internet-level==0;
-                                      accessible-label:"Internet desligada";enabled:root.page==0 && (!root.busy || root.internet);
-                                      hit=>{root.action("internet-off");edit.focus();}}
-                                  toolbar-fast:=ComposerPill{width:52px;height:27px;label:"Rápida";side-pad:6px;label-size:12px;checkable:true;
-                                      checked:root.internet-level==1;
-                                      accessible-label:"Internet rápida";enabled:root.page==0 && !root.busy;
-                                      hit=>{root.action("internet-fast");edit.focus();}}
-                                  toolbar-deep:=ComposerPill{width:87px;height:27px;label:"Aprofundada";side-pad:6px;label-size:12px;checkable:true;
-                                      checked:root.internet-level==2;
-                                      accessible-label:"Internet aprofundada";enabled:root.page==0 && !root.busy;
-                                      hit=>{root.action("internet-deep");edit.focus();}}
-                              }
-                              toolbar-effort-group:=HorizontalLayout {width:115px;
-                                  toolbar-effort:=ComposerPill{width:115px;height:27px;label:"Esforço: "+root.effort-label;side-pad:4px;label-size:12px;selected:true;
-                                      enabled:root.page==0 && !root.busy;hit=>{root.action("effort-next");edit.focus();}}
-                              }
-                              Rectangle{horizontal-stretch:1;min-width:0px;}
-                          }
-                          if root.agent: HorizontalLayout{
-                              height:24px;spacing:4px;
-                              Caption{text:"AGENTE";width:48px;color:#dd9c7d;font-size:10px;font-weight:700;}
-                              ComposerPill{width:60px;height:24px;label:"Plano";label-size:12px;selected:false;
-                                  checkable:true;checked:root.plan;enabled:root.page==0 && !root.busy && !root.missing;
-                                  hit=>{root.action("plan");edit.focus();}}
-                              ComposerPill{width:56px;height:24px;label:"Loop";label-size:12px;selected:false;
-                                  checkable:true;checked:root.looping;enabled:root.page==0 && !root.busy && !root.missing;
-                                  hit=>{root.action("loop");edit.focus();}}
-                              ComposerPill{width:103px;height:24px;label:root.auto-approve ? "Auto local ON" : "Auto local OFF";label-size:12px;selected:false;
-                                  checkable:true;checked:root.auto-approve;enabled:root.page==0 && !root.missing;
-                                  hit=>{root.action("auto");edit.focus();}}
-                              if root.internet && root.internet-level != 3 && !root.plan && !root.looping: ComposerPill{
-                                  width:137px;height:24px;label:"Pesquisa autônoma";label-size:12px;side-pad:5px;selected:true;
-                                  checkable:true;checked:root.task-research-armed;
-                                  enabled:root.page==0 && !root.busy;
-                                  accessible-description:"A escolha abre uma revisão antes da primeira consulta pública.";
-                                  hit=>{root.action("research-toggle");edit.focus();}}
-                              Rectangle{horizontal-stretch:1;min-width:0px;}
-                          }
-                      }
-                      prompt-action:=FocusBtn{
-                          width:76px;height:30px;x:composer.width - composer.inset - self.width;
-                          y:root.image-attached ? (composer.action-below ? toolbar-main.absolute-position.y - composer.absolute-position.y + toolbar-main.height + 4px : toolbar-main.absolute-position.y - composer.absolute-position.y + (toolbar-main.height - self.height)/2) : prompt-line.absolute-position.y - composer.absolute-position.y;
-                          label:root.working ? "Parar" : "Enviar";label-size:12px;side-pad:6px;
-                          enabled:root.page==0 && (root.working || root.can-submit-prompt);
-                          primary:self.enabled;accent:self.enabled && !root.working;selected:!self.enabled;border-color:#b48759;
-                          hit=>{if root.working {root.action("stop");} else {root.submit();}}
-                      }
+                           toolbar-main:=HorizontalLayout {
+                               height:30px; spacing:6px;
+                               toolbar-context:=Rectangle {
+                                   width:toolbar-web.width+toolbar-mode.width+(root.choosing-project ? 0px : 6px); height:30px;
+                                   background:transparent;
+                                   HorizontalLayout {
+                                       padding-top:1px; padding-bottom:1px; spacing:6px;
+                                       toolbar-web:=ComposerChoice{
+                                           outlined:true;
+                                           svg-icon:@image-url("icons/globe.svg"); show-icon:!composer.controls-tight;
+                                           width:composer.controls-tight ? 112px : root.internet-level==2 ? 142px : 126px; height:28px; label:root.project-mode ? "Sem internet" : root.qa-preview-web-label; label-size:12px;
+                                           side-pad:3px; checkable:true; checked:!root.project-mode && root.internet-level!=0;
+                                           border-color:root.internet-level!=0
+                                               ? (self.focused ? Skin.active-focus : #71717A)
+                                               : (self.focused || root.composer-menu==2 ? #b7c1ce : #46464E);
+                                           accessible-label:root.project-mode ? "Projeto Autônomo sem internet" : "Pesquisa web. "+root.qa-preview-web-label;
+                                           accessible-description:root.internet-level==4 ? "Pesquisa pública sem revisão nesta conversa. Desligue aqui ou em Configurações." : "Selecionar um modo não envia consultas. A autorização da pesquisa é separada.";
+                                           enabled:!root.project-mode && root.page==0 && (!root.busy || root.internet);
+                                           hit=>{root.toggle-composer-menu(2);}
+                                       }
+                                       toolbar-mode:=ComposerChoice{
+                                           outlined:true;
+                                           visible:!root.choosing-project;
+                                           width:root.choosing-project ? 0px : root.agent ? (composer.controls-tight ? 62px : 104px) : (composer.controls-tight ? 124px : 132px);
+                                           svg-icon:@image-url("icons/folder-open.svg"); show-icon:!root.agent && !composer.controls-tight;
+                                           height:28px; label:root.qa-preview-mode-label; label-size:12px; side-pad:3px;
+                                           accessible-label:root.agent ? "Trocar pasta do Agente. Projeto atual: "+root.project : "Escolher pasta";
+                                           accessible-description:"Ao confirmar, o Agente trabalhará nessa pasta. Isso não autoriza alterações.";
+                                           enabled:root.page==0 && !root.busy && !root.choosing-project;
+                                           hit=>{root.close-composer-menu();root.action("command-project");edit.focus();}
+                                       }
+                                   }
+                               }
+                               toolbar-work:=Rectangle {
+                                   width:toolbar-effort.width+(root.agent ? toolbar-plan.width+toolbar-loop.width+12px : 0px);
+                                   height:30px; background:transparent;
+                                   HorizontalLayout {
+                                       padding-top:1px; padding-bottom:1px; spacing:6px;
+                                       toolbar-effort:=ComposerChoice{
+                                           outlined:true;
+                                           svg-icon:@image-url("icons/effort.svg"); show-icon:!composer.controls-tight;
+                                           width:composer.controls-tight ? 98px : 118px; height:28px;
+                                           label:"Esforço "+root.effort-label; label-size:12px; side-pad:3px;
+                                           accessible-label:"Mudar esforço. Atual: "+root.effort-label;
+                                           enabled:root.page==0 && !root.busy;
+                                           hit=>{root.close-composer-menu();root.action("effort-next");edit.focus();}
+                                       }
+                                       toolbar-plan:=ComposerChoice{
+                                           visible:root.agent; width:root.agent ? 44px : 0px; height:28px;
+                                           label:"Plano"; label-size:12px; side-pad:3px; checkable:true; checked:root.plan;
+                                            accessible-description:"Planeja a tarefa sem executar alterações.";
+                                           enabled:root.agent && root.page==0 && !root.busy && !root.missing;
+                                           hit=>{root.close-composer-menu();root.action("plan");edit.focus();}
+                                       }
+                                       toolbar-loop:=ComposerChoice{
+                                           visible:root.agent; width:root.agent ? 42px : 0px; height:28px;
+                                           label:"Loop"; label-size:12px; side-pad:3px; checkable:true; checked:root.looping;
+                                           accessible-description:"Configura o Loop; não inicia execução.";
+                                           enabled:root.agent && root.page==0 && !root.busy && !root.missing;
+                                           hit=>{root.close-composer-menu();root.action("loop");edit.focus();}
+                                       }
+                                   }
+                               }
+                               Rectangle {horizontal-stretch:1;min-width:0px;}
+                               toolbar-settings:=ComposerChoice{
+                                   visible:root.agent; width:root.agent ? 55px : 0px; height:30px; label:"Ajustes"; label-size:11px; side-pad:3px;
+                                   checkable:true;checked:root.composer-menu==3;enabled:root.agent && root.page==0 && !root.busy;
+                                   accessible-label:"Ajustes do Agente";
+                                   accessible-description:"Configure Projeto Autônomo, aprovação local ou volte para Só Chat.";
+                                   hit=>{root.toggle-composer-menu(3);}
+                               }
+                               prompt-action:=FocusBtn{
+                                   width:76px;height:30px;label:root.working ? "Parar" : "Enviar";label-size:12px;side-pad:6px;
+                                   enabled:root.page==0 && (root.working || (root.can-submit-prompt && !root.choosing-project));
+                                   primary:self.enabled;destructive:root.working;selected:!self.enabled;
+                                   border-radius:7px; border-width:1px;
+                                   border-color:self.focused ? Skin.focus : root.working ? #91525b : self.enabled ? #ecedf0 : #4a4b51;
+                                   background:root.working ? (self.hovered ? Skin.danger-hover : Skin.danger-fill)
+                                       : self.enabled ? (self.hovered ? Skin.silver-hover : Skin.silver) : #292a2f;
+                                   accent:self.enabled && !root.working; opacity:self.enabled ? 1 : 0.72;
+                                   accessible-label:root.working ? "Parar resposta em andamento" : "Enviar mensagem";
+                                   hit=>{if root.working {root.close-composer-menu();root.action("stop");} else {root.submit();}}
+                               }
+                           }
+                           if root.agent: Caption{
+                                height:17px;font-size:11px;color:root.plan ? Skin.text : Skin.body;
+                                text:root.plan ? "Plano ativo · nenhuma alteração será executada"
+                                    : root.looping ? "Execução · Loop" : root.project-mode ? "Execução · Projeto Autônomo"
+                                    : "Execução · Agente no projeto";
+                            }
+                            composer-options:=Rectangle{
+                               visible:root.composer-menu!=0;height:composer.menu-height;
+                               background:Skin.recessed; border-width:1px; border-color:Skin.line; border-radius:9px;
+                               VerticalLayout {
+                               padding-left:5px; padding-right:5px; padding-top:2px; spacing:0px;
+                               plus-options:=HorizontalLayout{
+                                   visible:root.composer-menu==1;height:root.composer-menu==1 ? 29px : 0px;spacing:5px;
+                                   plus-first:=FocusBtn{
+                                       width:135px;height:29px;left:true;selected:true;label-size:12px;side-pad:6px;
+                                       label:root.agent ? "Trocar pasta" : root.image-attached ? "Remover imagem" : "Anexar imagem";
+                                       accessible-label:root.agent ? "Selecionar outra pasta do Agente" : root.image-attached ? "Remover imagem anexada" : "Anexar imagem PNG ou JPEG";
+                                       enabled:root.composer-menu==1 && root.page==0 && !root.busy;
+                                       hit=>{root.close-composer-menu();root.action(root.agent ? "command-project" : "attach-image");edit.focus();}
+                                   }
+                                   FocusBtn{
+                                       width:115px;height:29px;left:true;label:"Biblioteca local";label-size:12px;side-pad:6px;
+                                       enabled:root.composer-menu==1 && root.page==0 && !root.busy && !root.missing && !root.image-attached;
+                                       hit=>{root.close-composer-menu();root.action("command-library");edit.focus();}
+                                   }
+                                   Rectangle{horizontal-stretch:1;min-width:0px;}
+                               }
+                               web-options:=HorizontalLayout{
+                                   visible:root.composer-menu==2;height:root.composer-menu==2 ? 29px : 0px;spacing:4px;
+                                   web-off-option:=FocusBtn{
+                                       width:83px;height:29px;label:"Desligada";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.internet-level==0;enabled:root.composer-menu==2 && root.page==0 && (!root.busy || root.internet);
+                                       accessible-label:"Desligar Internet";
+                                       border-color:#b7c1ce;
+                                       hit=>{root.close-composer-menu();root.action("internet-off");edit.focus();}
+                                   }
+                                   FocusBtn{
+                                       width:61px;height:29px;label:"Auto";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.internet-level==3;enabled:root.composer-menu==2 && root.page==0 && !root.busy;
+                                       accessible-label:"Pesquisa web automática, com revisão";
+                                       hit=>{root.close-composer-menu();root.action("internet-auto");edit.focus();}
+                                   }
+                                   FocusBtn{
+                                       width:62px;height:29px;label:"Rápida";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.internet-level==1;enabled:root.composer-menu==2 && root.page==0 && !root.busy;
+                                       accessible-label:"Pesquisa rápida na web";
+                                       hit=>{root.close-composer-menu();root.action("internet-fast");edit.focus();}
+                                   }
+                                   FocusBtn{
+                                       width:98px;height:29px;label:"Aprofundada";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.internet-level==2;enabled:root.composer-menu==2 && root.page==0 && !root.busy;
+                                       accessible-label:"Pesquisa aprofundada na web";
+                                       hit=>{root.close-composer-menu();root.action("internet-deep");edit.focus();}
+                                   }
+                                   Rectangle{horizontal-stretch:1;min-width:0px;}
+                               }
+                               settings-options:=HorizontalLayout{
+                                   visible:root.agent && root.composer-menu==3;height:root.agent && root.composer-menu==3 ? 29px : 0px;spacing:3px;
+                                   settings-first:=FocusBtn{
+                                       width:68px;height:29px;label:"Só Chat";label-size:12px;side-pad:4px;
+                                       enabled:root.agent && root.composer-menu==3 && root.page==0 && !root.busy;
+                                       hit=>{root.close-composer-menu();root.action("chat-mode");edit.focus();}
+                                   }
+                                   if root.agent: FocusBtn{
+                                       width:100px;height:29px;label:root.auto-approve ? "Auto local ON" : "Auto local OFF";label-size:12px;side-pad:3px;
+                                       checkable:true;checked:root.auto-approve;enabled:root.composer-menu==3 && root.page==0 && !root.missing;
+                                       accessible-description:"Aprovação local para arquivos e PowerShell; não autoriza rede.";
+                                       hit=>{root.action("auto");}
+                                   }
+                                   FocusBtn{
+                                       width:136px;height:29px;label:"Projeto Autônomo";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.project-mode;
+                                       enabled:root.agent && root.composer-menu==3 && root.page==0 && !root.busy && !root.missing;
+                                       accessible-description:"Ativa uma tarefa persistente com revisão, no próximo envio. Não inicia execução nem altera permissões.";
+                                       hit=>{root.close-composer-menu();root.action("project-mode");edit.focus();}
+                                   }
+                                   Rectangle{horizontal-stretch:1;min-width:0px;}
+                               }
+                               if root.composer-menu==3 && root.can-review-research-plan: HorizontalLayout{
+                                   height:29px;spacing:5px;
+                                   FocusBtn{
+                                       width:176px;height:29px;label:"Revisar plano ao enviar";label-size:12px;side-pad:4px;
+                                       checkable:true;checked:root.task-research-armed;enabled:root.page==0 && !root.busy;
+                                       accessible-description:"Mostra uma revisão antes da primeira consulta pública, ao enviar a mensagem.";
+                                       hit=>{root.action("research-toggle");}
+                                   }
+                                   Rectangle{horizontal-stretch:1;min-width:0px;}
+                               }
+                               }
+                           }
+                       }
                  }
-                 home-actions:=HorizontalLayout {
-                     visible:root.center-prompt; height:root.center-prompt ? 32px : 0px;
-                     alignment:center; spacing:8px;
-                     for choice[i] in root.center-prompt ? root.quick-actions : []: HomeChoice {
-                         width:root.compact ? 132px : 144px;
-                         label:choice.label; detail:choice.detail; svg-icon:choice.icon;
-                         accessible-label:choice.accessible-title;
-                         enabled:root.page==0 && !root.busy && (!choice.project-needed || !root.missing);
-                         hit=>{root.action(choice.action);edit.focus();}
-                         property <int> measure-revision:root.qa-s18-home-revision;
-                         changed measure-revision=>{root.qa-s18-home-cell(i,self.absolute-position.x,self.absolute-position.y,
-                             self.width,self.height,self.label-fits);}
-                     }
-                 }
-                 Rectangle {min-height:0px;max-height:root.center-prompt ? chat-axis.height : 0px;vertical-stretch:root.center-prompt ? 1 : 0;}
-                 HorizontalLayout {
+                 composer-footer:=HorizontalLayout {
                      height:16px;spacing:8px;
-                     Caption{text:root.missing ? "Só chat · Pasta original não encontrada" : root.agent ? "Projeto · "+root.project : "Chat sem acesso ao projeto";
-                         horizontal-stretch:1;min-width:0px;font-size:11px;color:#a9a6ae;}
-                     Caption{text:"Shift + Enter: nova linha";font-size:11px;color:#a9a6ae;}
+                     Caption{text:root.missing ? "Só chat · Pasta original não encontrada" : root.agent && root.project-mode ? "Projeto Autônomo · "+root.sidebar-active-project : root.agent ? "Projeto · "+root.sidebar-active-project : "Chat   ·   Sem acesso a arquivos";
+                         horizontal-stretch:1;min-width:0px;font-size:11px;color:#999ea7;}
+                     Caption{text:"Shift + Enter: nova linha";font-size:11px;color:#999ea7;}
                  }
                             }
                         }
                     }
              }
           }
-          if root.research-panel-open && root.page==0 && root.research-panel-compact: Rectangle {
-              width:parent.width;height:parent.height;background:#0003;
-              TouchArea{clicked=>{root.action("research-panel-close");research-toggle.focus-control();}}
-          }
-          research-pane:=ResearchPanel {
-             x:parent.width - self.width - 4px; y:4px; height:max(0px,parent.height - 8px);
-             width:root.research-panel-width; visible:root.research-panel-open && root.page==0;
-             entries:root.research-steps;active:root.research-panel-active;
-             close-panel=>{root.action("research-panel-close");research-toggle.focus-control();}
-             open-source(i)=>{root.open-research-source(i);}
-          }
+           research-pane:=ResearchPanel {
+              x:parent.width - self.width - 4px; y:4px; height:max(0px,parent.height - 8px);
+              width:root.research-panel-width; visible:root.research-panel-open && root.page==0 && !root.research-panel-compact;
+              entries:root.research-steps;active:root.research-panel-active;
+              close-panel=>{root.action("research-panel-close");research-toggle.focus-control();}
+              open-source(i)=>{root.open-research-source(i);}
+              control-focus(i,focused)=>{
+                  if focused {root.research-dock-focused-row=i;}
+                  else if root.research-dock-focused-row==i {root.research-dock-focused-row=-2;}
+              }
+           }
+        }
+    }
+    // A native popup has its own focus traversal tree; an inline overlay only
+    // blocks pointer hits. Keep the dock inline on wide windows.
+    compact-research-popup:=PopupWindow {
+        x:0px;y:0px;width:root.width;height:root.height;
+        close-policy:PopupClosePolicy.close-on-click-outside;
+        forward-focus:modal-research-pane;
+        Rectangle {
+            width:parent.width;height:parent.height;background:transparent;
+            Rectangle {
+                x:workbench.absolute-position.x;y:workbench.absolute-position.y;
+                width:workbench.width;height:workbench.height;background:#0003;
+            }
+            TouchArea {
+                width:parent.width;height:parent.height;
+                clicked=>{compact-research-popup.close();}
+            }
+            Rectangle {
+                x:workbench.absolute-position.x + workbench.width - root.research-panel-width - 4px;
+                y:workbench.absolute-position.y + 4px;
+                width:root.research-panel-width;height:max(0px,workbench.height - 8px);
+                // Clicking within the panel must never act as a backdrop click.
+                TouchArea {width:parent.width;height:parent.height;clicked=>{}}
+                modal-research-pane:=ResearchPanel {
+                    width:parent.width;height:parent.height;modal:true;
+                    entries:root.research-steps;active:root.research-panel-active;
+                    close-panel=>{compact-research-popup.close();}
+                    open-source(i)=>{root.open-research-source(i);}
+                    control-focus(i,focused)=>{
+                        if focused {root.research-modal-focused-row=i;}
+                        else if root.research-modal-focused-row==i {root.research-modal-focused-row=-2;}
+                    }
+                }
+            }
         }
     }
     sidebar-popover:=Rectangle {
@@ -1957,7 +2618,7 @@ in-out property <bool> auto-memo;
                         accessible-checkable:root.menu-index==2 && k<3; accessible-checked:self.current-view;
                         accessible-action-default=>{root.select-menu(k);}
                         if self.current-view: Text {x:9px; width:15px; height:parent.height; text:"✓";
-                            color:Skin.amber; vertical-alignment:center; horizontal-alignment:center;}
+                            color:Skin.silver; vertical-alignment:center; horizontal-alignment:center;}
                         Caption {x:root.menu-index==2 ? 31px : 10px; width:parent.width - self.x - 24px; height:parent.height; text:item.label;
                             font-size:13px; color:item.available ? Skin.text : #8b9099;}
                         if root.menu-index==4: Caption {x:parent.width - 23px; width:15px; height:parent.height;
@@ -2023,7 +2684,7 @@ in-out property <bool> auto-memo;
                         height:20px; spacing:7px;
                         CenterY {width:7px;
                             telemetry-dot:=Rectangle {height:7px; border-radius:4px;
-                                background:root.loaded ? #68dbb2 : root.online ? #fabe78 : #9399ad;}
+                                background:root.loaded ? #22C55E : root.online ? #A1A1AA : #9399ad;}
                         }
                         Caption {text:(root.cycle!="" ? root.cycle : root.status)+(root.skill!="" ? " · /"+root.skill : "");
                             color:Skin.body; min-width:0px; horizontal-stretch:1;}
@@ -2031,7 +2692,7 @@ in-out property <bool> auto-memo;
                     }
                     context-pill:=Rectangle {
                         height:49px; border-radius:7px; border-width:1px; border-color:root.popover-line;
-                        background:root.model-starting ? #1b1e24 : Skin.panel;
+                        background:root.model-starting ? #18181B : Skin.panel;
                         accessible-role:text; accessible-label:"Contexto: "+root.count; accessible-description:root.context-free;
                         VerticalLayout {
                             padding-left:9px; padding-right:9px; alignment:center; spacing:3px;
@@ -2096,14 +2757,24 @@ in-out property <bool> auto-memo;
                         Rectangle{border-radius:9px;border-width:1px;border-color:#39393f;background:Skin.panel;
                             VerticalLayout{padding:11px;spacing:8px;
                                 Text{text:"Internet e pesquisa";color:Skin.text;font-size:15px;font-weight:600;}
-                                Text{text:root.internet-level==3 ? "Web: Auto" : root.internet-level==2 ? "Web: Aprofundada" : root.internet-level==1 ? "Web: Rápida" : "Web: Desligada";color:Skin.text;font-size:13px;font-weight:600;}
+                                settings-public-toggle:=FocusBtn{height:38px;left:true;label-size:13px;
+                                    label:"Pesquisar páginas públicas sem perguntar  ·  "+(root.internet-level==4 ? "Ativada" : "Desativada");
+                                    checkable:true;checked:root.internet-level==4;selected:true;
+                                    border-width:self.focused ? 2px : 1px;
+                                    border-color:self.focused ? Skin.active-focus : #8c929f;
+                                    accessible-label:"Pesquisar páginas públicas sem perguntar";
+                                    accessible-description:"Somente leitura. Não libera arquivos, comandos, login ou pagamentos.";
+                                    enabled:root.page==31 && (root.internet-level==4 || (!root.busy && !root.project-mode));
+                                    hit=>{root.action("settings-public-toggle");}}
                                 Caption{wrap:word-wrap;color:Skin.body;
-                                    text:"Use o seletor Web na conversa para mudar o modo de pesquisa. As permissões continuam como antes.";}
+                                    text:"Usa termos fixos do catálogo e abre referências por HTTPS. Até 4 operações de busca e 4 de leitura por turno. Sua mensagem e seus arquivos não são enviados aos buscadores nem às páginas visitadas.";}
+                                Caption{wrap:word-wrap;
+                                    text:"Vale para esta conversa, no Chat e no Agente. Projeto Autônomo fica offline. Não faz login, compras ou downloads de programas.";}
                                 Rectangle{height:1px;background:#39393f;}
                                 settings-activity:=FocusBtn{height:32px;left:true;label:"Ver atividade da pesquisa";label-size:13px;
                                     selected:true;enabled:root.page==31;
                                     accessible-description:"Mostra as buscas e leituras registradas. Não inicia novas consultas.";
-                                    hit=>{root.page=0;if !root.research-panel-open {root.action("research-panel-toggle");}}
+                                    hit=>{root.action("settings-close");if !root.research-panel-open {root.action("research-panel-toggle");}}
                                     Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
                                 }
                             }
@@ -2112,11 +2783,11 @@ in-out property <bool> auto-memo;
                             VerticalLayout{padding:11px;spacing:7px;
                                 Text{text:"Aplicativo";color:Skin.text;font-size:15px;font-weight:600;}
                                 settings-engine:=FocusBtn{height:32px;left:true;label:"Motor local";label-size:13px;selected:true;
-                                    enabled:root.page==31 && !root.busy;hit=>{root.page=0;root.action("engine-settings");}
+                                    enabled:root.page==31 && !root.busy;hit=>{root.action("settings-engine");}
                                     Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
                                 }
                                 settings-perf:=FocusBtn{height:32px;left:true;label:"Desempenho e memória";label-size:13px;selected:true;
-                                    enabled:root.page==31 && !root.busy && !root.missing;hit=>{root.page=0;root.action("perf");}
+                                    enabled:root.page==31 && !root.busy && !root.missing;hit=>{root.action("settings-perf");}
                                     Caption{x:parent.width - 22px;width:12px;height:parent.height;text:"›";horizontal-alignment:center;accessible-role:none;}
                                 }
                             }
@@ -2129,25 +2800,46 @@ in-out property <bool> auto-memo;
                     settings-close:=FocusBtn{width:164px;height:36px;selected:true;label:"Voltar à conversa";enabled:root.page==31;
                         border-width:self.focused ? 2px : 1px;
                         border-color:self.focused ? Skin.active-focus : #8c929f;
-                        hit=>{root.page=0;}}
+                        hit=>{root.action("settings-close");}}
                 }
             }
         }
     }
+    Rectangle {
+        x:0px; y:menu-strip.height; width:root.width; height:root.height - menu-strip.height;
     if root.page>0 && root.page<4: Rectangle{background:Skin.scrim;TouchArea{}
         Rectangle{width:min(590px,parent.width - 64px);height:min(520px,parent.height - 32px);background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
             VerticalLayout{padding:24px;spacing:12px;
                 Text{text:root.page==3 ? "Desempenho e memória" : root.page==1 ? "Configurações do Basalt" : root.research-review ? "Autorizar pesquisa pública?" : root.task-resume-review ? "Retomar esta tarefa?" : root.task-command-review ? "Autorizar comando da tarefa?" : root.mcp-review ? (root.mcp-launch ? "Autorizar servidor MCP?" : "Autorizar chamada MCP?") : root.checkpoint-review ? "Revisar checkpoint" : root.skill-review ? "Salvar habilidade do Loop?" : root.lsp-review ? "Autorizar servidor de linguagem?" : root.knowledge-review ? (root.solution-review ? "Salvar solução do Loop?" : "Salvar na biblioteca?") : root.search-review ? "Autorizar consulta à Internet?" : "Autorizar ação do agente?";font-size:21px;color:#fafafa;font-weight:600;}
-                if root.page==1: VerticalLayout{spacing:9px;
+                if root.page==1: VerticalLayout{spacing:7px;
                     Caption{text:"Contexto em tokens";}
-                    HorizontalLayout{spacing:6px;for value in ["8192","16384","32768","65536","98304","131072"]:Btn{label:value;selected:root.ctx==value;hit=>{root.ctx=value;}}}
+                    HorizontalLayout{spacing:6px;for value in ["8192","16384","32768","65536","98304","131072"]:Btn{label:value;selected:root.ctx==value;enabled:!root.budget-busy;hit=>{root.ctx=value;root.action("memory-reset");}}}
                     Caption{text:"Cache KV";}
-                    HorizontalLayout{spacing:6px;for k in ["nvfp4","int8"]:Btn{label:k;selected:root.kv==k;hit=>{root.kv=k;}}}
+                    HorizontalLayout{spacing:6px;for k in ["nvfp4","int8"]:Btn{label:k;selected:root.kv==k;enabled:!root.budget-busy;hit=>{root.kv=k;root.action("memory-reset");}}}
                     HorizontalLayout{spacing:10px;Caption{text:"Minutos até liberar a VRAM (0 desativa)";}LineEdit{width:85px;text<=>root.minutes;input-type:number;}}
                     CheckBox{text:"Lazy · carregar o modelo na primeira mensagem";checked<=>root.lazy;}
                     Caption{text:"O servidor reinicia após salvar. O arquivo anterior fica em backup.";wrap:word-wrap;}
-                    Rectangle{vertical-stretch:1;}
-                    Caption{text:"Gume   /   Rust   ·   Made with Slint";font-size:11px;}
+                    Rectangle{vertical-stretch:1;min-height:92px;background:Skin.recessed;border-radius:8px;
+                        VerticalLayout{padding:9px;spacing:5px;
+                            HorizontalLayout{spacing:6px;
+                                FocusBtn{height:30px;width:174px;label-size:13px;selected:true;
+                                    label:root.budget-busy ? "Cancelar análise" : "Estimar memória";
+                                    enabled:!root.loaded && !root.model-starting;
+                                    hit=>{root.action(root.budget-busy ? "memory-reset" : "memory-check");}}
+                                if root.budget-ctx!="" && !root.loaded && !root.model-starting: FocusBtn{
+                                    height:30px;label-size:13px;primary:true;
+                                    label:"Selecionar "+root.budget-ctx+" · "+root.budget-kv;
+                                    hit=>{root.ctx=root.budget-ctx;root.kv=root.budget-kv;root.action("memory-check");}}
+                                Rectangle{horizontal-stretch:1;}
+                            }
+                            Text{font-size:12px;color:Skin.body;wrap:word-wrap;vertical-alignment:center;
+                                text:root.loaded || root.model-starting ? "Consulte com o modelo descarregado para evitar contar a memória duas vezes." :
+                                    root.budget-note!="" ? root.budget-note : "Confira a RAM e a VRAM necessárias antes de salvar. A consulta usa a memória livre agora e mantém suas configurações.";}
+                            if root.budget-ram!="": BudgetMeter{title:"RAM";amount:root.budget-ram;fraction:root.budget-ram-share;tint:#81bde7;}
+                            if root.budget-vram!="": BudgetMeter{title:"VRAM";amount:root.budget-vram;fraction:root.budget-vram-share;tint:#A1A1AA;}
+                            if root.budget-caption!="": Caption{text:root.budget-caption;wrap:word-wrap;}
+                        }
+                    }
                 }
                 if root.page==3: VerticalLayout{spacing:6px;
 HorizontalLayout{height:34px;spacing:8px;Btn{width:162px;height:34px;label:"Pasta de backup";selected:true;hit=>{root.action("destination");}} Caption{text:root.backup-dir;}}
@@ -2163,17 +2855,20 @@ TextInput{text<=>root.memory;wrap:word-wrap;color:white;single-line:false;}}}
 HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticamente";checked<=>root.auto-memo;}Btn{label:"Limpar";width:84px;hit=>{root.memory="";}}} Caption{text:root.note!="" ? root.note : "Compactação automática ativa · histórico original preservado";color:root.note!="" ? #ffb28b : #999fac;wrap:word-wrap;max-height:36px;}
 }
  if root.page==2: ScrollView {
-     min-height:235px;
+     min-height:190px;
      vertical-stretch:1; horizontal-scrollbar-policy:always-off; content-y:0px;
      VerticalLayout {
          x:0px; y:0px; width:parent.width - 16px;
-         spacing:16px; alignment:start;
-          if root.review!="": Text{text:root.review;color:white;wrap:char-wrap;vertical-alignment:top;}
-          if root.review-diff.length>0: VerticalLayout {
-              spacing:2px; alignment:start;
-              Caption{text:"COMPARAÇÃO DE ARQUIVOS · − removido  + adicionado";height:20px;color:Skin.muted;font-size:11px;}
-              for row in root.review-diff: DeltaLine{kind:row.kind;body:row.text;}
-          }
+          spacing:9px; alignment:start;
+           if root.review!="": Text{text:root.review;color:Skin.text;wrap:word-wrap;vertical-alignment:top;}
+           if root.review-diff.length>0: review-content:=VerticalLayout {
+               property <bool> expanded:false;
+               spacing:4px; alignment:start;
+               FocusBtn{height:30px;left:true;selected:true;label:review-content.expanded ? "Ocultar conteúdo" : "Ver conteúdo e comparação";
+                   hit=>{review-content.expanded=!review-content.expanded;}}
+               if review-content.expanded: Caption{text:"COMPARAÇÃO DE ARQUIVOS · − removido  + adicionado";height:20px;color:Skin.body;font-size:11px;}
+               for row in review-content.expanded ? root.review-diff : []: DeltaLine{kind:row.kind;body:row.text;}
+           }
  if root.search-review && root.web-urls.length>0: Text{text:"Selecione as páginas adicionais que deseja liberar só neste turno.";color:#94c9ff;wrap:word-wrap;}
  if root.search-review: VerticalLayout{spacing:10px;
  for url[i] in root.web-urls: HorizontalLayout{spacing:9px;
@@ -2192,7 +2887,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                 }
                 HorizontalLayout{spacing:10px;
                     FocusBtn{label:root.page!=2 ? "Cancelar" : "Recusar";selected:true;hit=>{root.action("reject");}}
-                    FocusBtn{width:260px;primary:true;label:root.page==3 ? "Aplicar preferências" : root.page==1 ? "Salvar e reiniciar Basalt" : root.research-review ? "Autorizar pesquisa neste turno" : root.task-resume-review ? "Retomar conforme a prévia" : root.task-command-review ? "Autorizar este comando" : root.mcp-review ? (root.mcp-launch ? "Iniciar servidor" : "Autorizar esta chamada") : root.checkpoint-review ? "Confirmar restauração" : root.lsp-review ? "Autorizar início" : root.skill-review ? "Gravar habilidade" : root.knowledge-review ? "Salvar nota" : root.search-review ? "Aprovar esta consulta" : "Aprovar uma vez";hit=>{root.action("accept");}}
+                    FocusBtn{width:260px;primary:true;enabled:root.page!=1 || !root.budget-busy;label:root.page==3 ? "Aplicar preferências" : root.page==1 ? "Salvar e reiniciar Basalt" : root.research-review ? "Autorizar pesquisa neste turno" : root.task-resume-review ? "Retomar conforme a prévia" : root.task-command-review ? "Autorizar este comando" : root.mcp-review ? (root.mcp-launch ? "Iniciar servidor" : "Autorizar esta chamada") : root.checkpoint-review ? "Confirmar restauração" : root.lsp-review ? "Autorizar início" : root.skill-review ? "Gravar habilidade" : root.knowledge-review ? "Salvar nota" : root.search-review ? "Aprovar esta consulta" : "Aprovar uma vez";hit=>{root.action("accept");}}
                 }
             }
         }
@@ -2202,28 +2897,42 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
         background:Skin.scrim;
         TouchArea{}
         Rectangle {
-            width:min(608px,parent.width - 56px); height:min(486px,parent.height - 44px);
+            width:min(652px,parent.width - 44px); height:min(552px,parent.height - 28px);
             x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
             background:Skin.dialog; border-radius:16px; border-width:1px; border-color:Skin.line;
             VerticalLayout {
-                padding:22px; spacing:10px;
+                padding:18px; spacing:8px;
                 engine-heading:=HorizontalLayout{
                     property <int> center-rev:root.qa-s18-center-revision;
                     changed center-rev => { root.qa-s18-row({name:"engine-logo",row-top:self.absolute-position.y,row-height:self.height,
                         item-top:engine-logo.absolute-position.y,item-height:engine-logo.height}); }
                     height:43px; spacing:12px;
-                    CenterY { width:32px; engine-logo:=Logo{height:32px;} }
+                    CenterY { width:32px; engine-logo:=Logo{artwork:root.brand-icon;height:32px;} }
                     VerticalLayout{
                         alignment:center;spacing:3px;
-                        Caption{text:"GUME · AMBIENTE LOCAL"; color:Skin.muted; font-size:10px; font-weight:700;}
-                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Motor do Gume";
-                             color:#faf1eb;font-size:23px;font-weight:700;}
+                        Caption{text:"GUME   /   MODELOS LOCAIS"; color:Skin.muted; font-size:10px; font-weight:700;}
+                        Text{text:root.engine-onboarding ? "Escolha seu motor local" : "Modelos e conexão";
+                             color:#F4F4F5;font-size:23px;font-weight:700;}
                     }
                     Rectangle{horizontal-stretch:1;}
                 }
+                if root.selecting-model && root.valid-list: VerticalLayout {
+                    spacing:10px;
+                    Caption{text:"Selecione um modelo disponível neste servidor";color:Skin.body;font-size:14px;}
+                    ScrollView{vertical-stretch:1;horizontal-scrollbar-policy:always-off;
+                        VerticalLayout{alignment:start;spacing:4px;width:parent.width - 16px;
+                            for id in root.found-models: FocusBtn{height:38px;left:true;label:id;label-size:13px;selected:true;
+                                checkable:true;checked:id==root.engine-model;
+                                hit=>{root.engine-model=id;root.selecting-model=false;}}
+                        }
+                    }
+                    FocusBtn{label:"Voltar";selected:true;hit=>{root.selecting-model=false;}}
+                }
+                if !root.selecting-model || !root.valid-list: VerticalLayout {
+                spacing:8px;
                 Text {
                     text:root.engine-onboarding ? "O Gume não encontrou uma instalação do Basalt. Vincule uma pasta ou use um servidor local já instalado."
-                                                : "Escolha a origem das respostas. Os motores externos não são iniciados pelo Gume.";
+                                                : "Escolha o motor e busque os modelos. Só o Basalt é iniciado pelo Gume.";
                     color:#cdccd4; font-size:13px; wrap:word-wrap;
                 }
                 HorizontalLayout {
@@ -2259,8 +2968,12 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                     Caption{text:"CONEXÃO LOCAL · HTTP /V1";color:Skin.muted;font-size:11px;font-weight:700;}
                     LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-endpoint;
                         placeholder-text:"http://127.0.0.1:8080/v1"; accessible-label:"Endereço local do motor";}
-                    LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-model;
-                        placeholder-text:"Modelo (opcional; Testar consulta a lista)"; accessible-label:"Nome do modelo local";}
+                    HorizontalLayout{height:34px;spacing:6px;
+                        LineEdit {height:34px; enabled:!root.engine-testing; text<=>root.engine-model;
+                            placeholder-text:"Identificador do modelo"; accessible-label:"Nome do modelo local";}
+                        if root.valid-list: FocusBtn{label:"Ver lista ("+root.found-models.length+")";width:128px;selected:true;height:34px;label-size:12px;enabled:!root.engine-testing;
+                            hit=>{root.selecting-model=true;}}
+                    }
                     Text {text:"O Gume se conecta só ao seu PC. Use um servidor e modelo locais confiáveis: o serviço pode encaminhar seus dados. ~ indica uma estimativa.";
                         color:#b9b6c0;font-size:12px;wrap:word-wrap;}
                 }
@@ -2273,10 +2986,60 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                     height:36px;spacing:7px;
                     FocusBtn{label:root.engine-onboarding ? "Usar sem motor" : "Cancelar"; selected:true; label-size:13px;
                         hit=>{root.action("engine-skip");}}
-                    FocusBtn{label:root.engine-testing ? "Testando…" : "Testar conexão"; selected:true; label-size:13px;
+                    FocusBtn{label:root.engine-testing ? "Testando…" : root.engine-kind==0 ? "Testar conexão" : "Buscar modelos"; selected:true; label-size:13px;
                         enabled:!root.engine-testing; hit=>{root.action("engine-test");}}
                     FocusBtn{label:"Salvar motor"; primary:true; label-size:13px;
-                        enabled:!root.engine-testing; hit=>{root.action("engine-save");}}
+                        accent:true;enabled:!root.engine-testing && !(root.engine-kind!=0 && root.valid-list && root.found-models.length>1 && root.engine-model==""); hit=>{root.action("engine-save");}}
+                }
+                }
+            }
+        }
+    }
+
+    b4-inspector:=Rectangle {
+        visible:root.page==15; background:Skin.scrim; TouchArea{}
+        Rectangle {
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            width:min(600px,parent.width - 20px); height:min(520px,parent.height - 16px);
+            background:Skin.dialog; border-radius:12px; border-color:Skin.line; border-width:1px;
+            VerticalLayout { padding:15px; spacing:8px;
+                Text{text:root.b4-title; color:Skin.text; font-size:20px; wrap:word-wrap;}
+                Text{text:root.b4-headline; color:Skin.text; font-size:14px; wrap:word-wrap;}
+                if root.b4-expanded: OverviewScroll{body:root.b4-details;}
+                if !root.b4-expanded: Rectangle{vertical-stretch:1;}
+                b4-inspector-details:=FocusBtn{label:root.b4-expanded ? "Ocultar etapas" : "Mostrar etapas e métricas"; selected:true;
+                    enabled:root.page==15; hit=>{root.b4-expanded=!root.b4-expanded;}}
+                FocusBtn{label:"Fechar"; enabled:root.page==15; hit=>{root.action("b4-close");}}
+            }
+        }
+    }
+    b4-verifier:=Rectangle {
+        visible:root.page==16; background:Skin.scrim; TouchArea{}
+        Rectangle {
+            x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+            width:min(580px,parent.width - 20px); height:min(520px,parent.height - 16px);
+            background:Skin.dialog; border-radius:12px; border-color:Skin.line; border-width:1px;
+            VerticalLayout { padding:15px; spacing:8px;
+                Text{text:root.b4-title; color:Skin.text; font-size:20px; wrap:word-wrap;}
+                Text{text:"Verifica a estrutura sem alterar o texto ou consultar outra IA. JSON válido não prova que o conteúdo é verdadeiro."; color:Skin.text; font-size:14px; wrap:word-wrap;}
+                ScrollView {
+                    horizontal-scrollbar-policy:always-off;
+                    VerticalLayout { width:parent.width - 12px; alignment:start; spacing:5px;
+                        Text {visible:root.b4-verify-stopped; text:"Parar: conferir a interrupção registrada no aplicativo."; color:Skin.text; wrap:word-wrap;}
+                        for option[idx] in !root.b4-verify-stopped ? ["Sem regra","JSON puro","Lista JSON com quantidade exata","Objeto com campos obrigatórios","Motor informou interrupção"] : []:
+                        FocusBtn { height:27px; left:true; label:option; enabled:root.page==16; checkable:true; checked:root.b4-verify-rule==idx; selected:true;
+                            hit=>{root.b4-verify-rule=idx; root.b4-verify-input=""; root.b4-verify-result="Selecione Verificar para usar este critério.";}}
+                        if root.b4-verify-rule==2 || root.b4-verify-rule==3: LineEdit {
+                            height:32px; enabled:root.page==16; text<=>root.b4-verify-input;
+                            placeholder-text:root.b4-verify-rule==2 ? "Quantidade de itens" : "Campos separados por vírgulas";
+                            edited=>{root.b4-verify-result="Selecione Verificar para usar este critério.";}
+                        }
+                        Text{text:root.b4-verify-result; color:Skin.text; font-size:14px; wrap:word-wrap;}
+                    }
+                }
+                HorizontalLayout {spacing:8px;
+                    b4-verifier-close:=FocusBtn{label:"Fechar"; enabled:root.page==16; hit=>{root.action("b4-close");}}
+                    FocusBtn{label:"Verificar"; enabled:root.page==16; primary:true; hit=>{root.b4-verify-run(root.b4-verify-rule, root.b4-verify-input);}}
                 }
             }
         }
@@ -2291,7 +3054,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
             background:Skin.dialog; border-radius:12px; border-color:Skin.line; border-width:1px;
             VerticalLayout {
                 padding:18px; spacing:7px;
-                HorizontalLayout { height:32px; alignment:center; about-logo:=Logo{width:32px; height:32px;} }
+                HorizontalLayout { height:32px; alignment:center; about-logo:=Logo{artwork:root.brand-icon;width:32px; height:32px;} }
                 about-title:=Text{text:"Sobre o Gume"; height:24px; color:Skin.text;
                     font-size:19px; font-weight:650; horizontal-alignment:center; vertical-alignment:center;}
                 about-copy:=Text{text:root.about-body; height:48px; color:Skin.body;
@@ -2305,7 +3068,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
     }
 
     Rectangle{visible:root.page>=4 && root.page!=11 && root.page!=14 && root.page!=31;background:Skin.scrim;TouchArea{}
-        Rectangle{width:min(root.page>=9 ? 590px : 480px,parent.width - 52px);height:root.page>=7 ? 370px : root.page==4 ? 288px : 222px;
+        Rectangle{width:min(root.page>=9 ? 590px : 480px,parent.width - 52px);height:root.page==13 && root.supervised-task ? min(500px,parent.height - 48px) : root.page>=7 ? 370px : root.page==4 ? 288px : 222px;
             x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;background:Skin.dialog;border-radius:12px;border-color:Skin.line;border-width:1px;
             VerticalLayout{padding:22px;spacing:10px;
                 overview-header:=Text{text:root.page==4 ? "Opções da conversa" : root.page==5 ? "Renomear conversa" : root.page==6 ? "Apagar conversa?" : root.overview-title!="" ? root.overview-title : root.page==12 ? "Servidores locais (MCP)" : root.page==9 ? "Repo Map do projeto" : root.page==10 ? "Servidor de linguagem (LSP)" : root.page==8 ? "Biblioteca de conhecimento" : "Status local";color:#fafafa;font-size:19px;font-weight:600;}
@@ -2329,7 +3092,8 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                 if root.page<7: Caption{text:root.selected-title;height:22px;color:Skin.muted;}
                 if root.page==4: Btn{label:root.selected-pin ? "Desafixar" : "Fixar";selected:true;hit=>{root.action("pin");}}
                 if root.page==4: Btn{label:"Renomear";selected:true;hit=>{root.action("rename");}}
-                if root.page==4: Btn{label:"Apagar…";selected:true;hit=>{root.action("delete");}}
+                if root.page==4: Rectangle { height:1px; background:Skin.line; }
+                if root.page==4: Btn{label:"Apagar…";destructive:true;hit=>{root.action("delete");}}
                 if root.page==6: Text{color:#e4e7ed;wrap:word-wrap;text:"O histórico desta conversa será apagado permanentemente. Os arquivos do projeto serão mantidos.";}
                 Rectangle{visible:root.page==5;height:root.page==5 ? 42px : 0px;border-radius:8px;background:Skin.recessed;
                     rename-input:=TextInput{x:10px;width:parent.width - 20px;height:parent.height;single-line:true;color:white;text<=>root.edited-title;vertical-alignment:center;
@@ -2343,6 +3107,7 @@ HorizontalLayout{CheckBox{text:"Lembrar preferências e decisões automaticament
                 }
             }
         }
+    }
     }
     }
 }

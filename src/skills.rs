@@ -410,7 +410,7 @@ mod tests {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             for _ in 0..32 {
                 let root = std::env::temp_dir().join(format!(
-                    "bobo-skill-{}-{}-{}",
+                    "gume-skill-{}-{}-{}",
                     std::process::id(),
                     crate::stamp(),
                     NEXT.fetch_add(1, Ordering::Relaxed)

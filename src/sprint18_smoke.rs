@@ -312,33 +312,26 @@ const HOME_WIDTHS: [Option<u32>; 12] = [
 type HomeBoxes = [Option<([f32; 4], bool)>; 4]; // x, y, width, height; label fits
 
 fn check_home_boxes(a: &App, cells: HomeBoxes, window: u32) -> Result<serde_json::Value> {
-    let [Some((first, _)), _, _, Some((last, _))] = cells else {
-        return Err(format!("Não há quatro pílulas medidas em {window}px: {cells:?}").into());
+    let [Some((library, label_fits)), None, None, None] = cells else {
+        return Err(format!("Esperava somente o atalho Biblioteca em {window}px: {cells:?}").into());
     };
     let bounds = center_box(a, 0)?;
     let prompt = center_box(a, 1)?;
     let title = center_box(a, 2)?;
     let pills = center_box(a, 3)?;
     let near = |a: f32, b: f32| (a - b).abs() <= 0.75;
-    require(a.get_qa_prompt_centered() && a.invoke_qa_grid_aligned() && a.invoke_qa_composer_fits(),
-        "A tela inicial não tinha eixo/controles íntegros.")?;
-    require(title[3] > 0. && pills[3] > 0. && title[1] + title[3] <= prompt[1]
-        && prompt[1] + prompt[3] <= first[1] && prompt[2] <= 780.5
-        && near((first[0] + last[0] + last[2])/2., prompt[0] + prompt[2]/2.)
-        && ((title[1]+last[1]+last[3])/2. - (bounds[1]+bounds[3]/2.)).abs() <= 24.,
-        "Saudação, caixa e pílulas não formaram um grupo central.")?;
-    let mut previous: Option<[f32; 4]> = None;
-    for (rect, label_fits) in cells.into_iter().flatten() {
-        require(label_fits && rect.into_iter().all(f32::is_finite)
-            && rect[0] >= prompt[0] && rect[0]+rect[2] <= prompt[0]+prompt[2]
-            && (24. ..=32.).contains(&rect[3]) && near(rect[1], first[1]),
-            "Pílula cortada, desalinhada ou fora do compositor.")?;
-        if let Some(left) = previous {
-            require(near(rect[0] - left[0] - left[2], 8.), "Espaços entre as pílulas divergem.")?;
-        }
-        previous=Some(rect);
-    }
-    Ok(serde_json::json!({"width":window,"centered":true,"composer":prompt,
+    require(a.get_qa_home_screen() && a.get_qa_composer_docked()
+        && a.invoke_qa_grid_aligned() && a.invoke_qa_composer_fits(),
+        "A tela inicial não tinha eixo, rodapé ou controles íntegros.")?;
+    require(title[3] > 0. && pills[3] > 0. && title[1] + title[3] <= library[1] + 0.75
+        && pills[1] + pills[3] <= prompt[1] + 0.75 && prompt[2] <= 780.5
+        && near(library[0] + library[2]/2., prompt[0] + prompt[2]/2.),
+        "Saudação/Biblioteca perderam o eixo ou cruzaram a caixa no rodapé.")?;
+    require(label_fits && library.into_iter().all(f32::is_finite)
+        && library[0] >= prompt[0] && library[0]+library[2] <= prompt[0]+prompt[2]
+        && (24. ..=32.).contains(&library[3]),
+        "Biblioteca cortada ou fora do eixo do compositor.")?;
+    Ok(serde_json::json!({"width":window,"docked":true,"composer":prompt,
         "work_area":bounds,"greeting":title,"quick_actions":pills,"cells":cells}))
 }
 
@@ -457,7 +450,8 @@ fn run_shell_window(
             let clear=next_command(&mut state)?;
             require(matches!(&clear,Event::Action(c) if c=="clear-conversation"),"Comando Limpar incorreto.")?;
             state.on(&a,clear)?;
-            require(state.history.is_empty() && a.get_qa_prompt_centered() && fs::read(&long)?==preserved,
+            require(state.history.is_empty() && a.get_qa_home_screen() && a.get_qa_composer_docked()
+                && fs::read(&long)?==preserved,
                 "Limpar não retornou ao chat vazio ou alterou a conversa salva.")?;
             fs::write("s18-shell-window.ok","Menu compacto e popover nativos passaram sem fullscreen.")?;
             Ok(())
@@ -481,7 +475,7 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
     app_activity::connect(a, &tx);
     let actions=tx.clone();
     a.on_action(move |action| { let _=actions.send(Event::Action(action.into())); });
-    fs::write(state.root.join("painel/Guia-Gume.md"),
+    fs::write(state.root.join("painel/Guia-Bobo-AI.md"),
         "Guia sintético; não usa motor local.\n".repeat(80))?;
     let cfg = engine::config(&state.root);
     require(!cfg.exists(), "A fixture não pode ter motor configurado.")?;
@@ -573,6 +567,8 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
                     report["modes"][mode]["composer_empty"] = serde_json::json!(center_box(&a, 1)?);
                     state.change(&a,Some(saved.clone()))?;
                     a.set_note("".into());
+                    // Measure the same source pill after the new Sources disclosure is open.
+                    a.invoke_qa_set_source_fixture_open(true);
                     a.invoke_qa_s17_probe();
                 }
                 2 => {
@@ -588,8 +584,12 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
                     require(turn.blocks.iter().any(|b|!b.code && b.rich!=slint::StyledText::from_plain_text(&b.text)),"Nenhum formato de texto rico visível.")?;
                     require(a.get_qa_s17_composer_bottom()<=a.get_qa_s17_window_height() && a.get_qa_s17_feed_overflow_x()<=1.,"Chat/compositor excederam a área útil.")?;
                     let docked=center_box(&a,1)?;
-                    require(!a.get_qa_prompt_centered() && a.invoke_qa_grid_aligned()
-                        && docked[1] > report["modes"][mode]["composer_empty"][1].as_f64().ok_or("Falta medir tela vazia.")? as f32 + 25.
+                    let empty = &report["modes"][mode]["composer_empty"];
+                    let empty_bottom = empty[1].as_f64().ok_or("Falta medir tela vazia.")?
+                        + empty[3].as_f64().ok_or("Falta altura do compositor vazio.")?;
+                    require(!a.get_qa_home_screen() && a.get_qa_composer_docked()
+                        && a.invoke_qa_grid_aligned()
+                        && (f64::from(docked[1] + docked[3]) - empty_bottom).abs() <= 3.
                         && center_box(&a,3)?[3]==0.,
                         "O histórico existente não acoplou o mesmo compositor ao rodapé.")?;
                     report["modes"][mode]["composer_history"]=serde_json::json!(docked);

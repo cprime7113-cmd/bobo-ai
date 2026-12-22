@@ -179,18 +179,18 @@ pub(super) fn run(a: &App) -> Result<()> {
                     require(a.get_filter()=="Z","Filtro da lista não aceitou a digitação.")?;
                     a.set_filter("".into());
                     click(&a,8)?;expect(&rx,Input::Action("backup".into()))?;
-                    click(&a,9)?;require(a.get_page()==31,"A engrenagem não abriu Configurações.")?;a.set_page(0);
+                    click(&a,9)?;expect(&rx,Input::Action("settings-hub".into()))?;
                     click(&a,10)?;expect(&rx,Input::Close)?;
                 }
                 9 => {
                     click(&a,1)?;
                     require(a.get_qa_sidebar_popup()==2,"Ferramentas não abriu no rodapé.")?;
                     if mode=="small" {snapshot_size(&a,"s18-sidebar-ferramentas-760.png")?;}
-                    for (j,action) in ["engine-settings","logs","settings-hub","free","power"].into_iter().enumerate() {
+                    for (j,action) in ["engine-settings","logs","settings","free","power"].into_iter().enumerate() {
                         if j!=0 {click(&a,1)?;}
                         for _ in 0..j { key(&a,slint::platform::Key::DownArrow); }
                         key(&a,slint::platform::Key::Return);
-                        if action=="settings-hub" { require(a.get_page()==31,"Configurações não abriu pelo menu.")?;a.set_page(0); } else { expect(&rx,Input::Action(action.into()))?; }
+                        expect(&rx,Input::Action(action.into()))?;
                     }
                 }
                 10 => {

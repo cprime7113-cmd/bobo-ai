@@ -1,6 +1,13 @@
 //! Bounded, non-executing HTML reader for technical references.
 use super::{LazyLock, MAX, Regex, Target, entities, redirect};
 
+#[path = "article_gate.rs"]
+mod article_gate;
+
+pub(super) fn article_read(html: &str, mime: &str, target: &Target) -> Option<crate::article_cards::ArticleRead> {
+    article_gate::inspect(html, mime, &target.url, &target.path)
+}
+
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     static ATTR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap()

@@ -2,6 +2,7 @@
 #[path = "sprint17_smoke.rs"]
 mod sprint17_smoke;
 
+mod local_preview;
 use chat::InternetLevel;
 use engine::Cmd;
 use serde_json::Value;
@@ -19,6 +20,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Tx = Sender<Event>;
+include!("response_panels.rs");
 enum Event {
     Cycle(String, String),
     Backup(String),
@@ -39,6 +41,10 @@ enum Event {
     Metrics(perf::ResourceMetrics),
     Count(u64, String),
     ReplyTelemetry(history::TurnTelemetry, String),
+    ResponseEvidence(Box<crate::response_metrics::ResponseEvidence>),
+    B4Inspect(i32, i32),
+    B4Verify(i32, i32),
+    B4VerifyRun(i32, SharedString, i32),
     LocalDiff(String, Vec<history::DiffLine>, Sender<bool>),
     Review(String, Sender<bool>),
     KnowledgeReview(String, Sender<bool>),
@@ -52,6 +58,7 @@ enum Event {
     SkillDraft(String),
     WebReview(String, Vec<String>, Sender<bool>),
     WebSources(Vec<history::WebSource>),
+    PublicArticles(Vec<research::ArticleCitation>),
     OpenSource(i32, i32),
     RefreshResearchPanel,
     OpenResearchSource(i32),
@@ -154,9 +161,12 @@ fn stamp() -> u128 {
         .as_nanos()
 }
 fn restore(a: &App) {
-    #[cfg(feature="qa")]
-    if std::env::args().any(|x|x=="--auto-research") && std::env::args().any(|x|x=="--smoke") {
-        return; // The isolated action harness must never steal Windows focus.
+    #[cfg(feature = "qa")]
+    if std::env::args().any(|x| x == "--smoke")
+        && std::env::args()
+            .any(|x| matches!(x.as_str(), "--auto-research" | "--chat-preview-qa"))
+    {
+        return; // The isolated action harness must never show a window.
     }
     let _ = a.show();
     a.window().set_minimized(false);
@@ -343,6 +353,7 @@ struct PairData {
     timestamps: [Option<String>; 2],
     tools: Vec<String>,
     sources: Vec<history::WebSource>,
+    articles: Vec<research::ArticleCitation>,
     telemetry: Option<history::TurnTelemetry>,
     reasoning: String,
     checkpoint: Option<String>,
@@ -356,6 +367,7 @@ struct LiveEngine {
     profile: engine::EngineProfile,
 }
 struct State {
+    b4: B4Ui,
     root: PathBuf,
     memory_at_open: String,
     folder: PathBuf,
@@ -380,6 +392,7 @@ struct State {
     engine_health: Arc<std::sync::Mutex<Option<LiveEngine>>>,
     engine_epoch: u64,
     engine_probe: u64,
+    site: Option<local_preview::Site>,
     engine_folder_pick: Option<PathBuf>,
     worker: Option<mpsc::Receiver<Event>>,
     connection: chat::Connection,
@@ -389,6 +402,8 @@ struct State {
     activities: app_activity::ActivityState,
     sources: Vec<Vec<history::WebSource>>,
     pending_sources: Vec<history::WebSource>,
+    articles: Vec<Vec<research::ArticleCitation>>,
+    pending_articles: Vec<research::ArticleCitation>,
     telemetry: Vec<Option<history::TurnTelemetry>>,
     reasoning: Vec<String>,
     checkpoints: Vec<Option<String>>,
@@ -407,6 +422,7 @@ struct State {
     review: Option<Review>,
     xray: Option<XrayTask>,
     xray_ticket: u64,
+    memory_budget: engine::memory_budget::Controller,
     knowledge_panel: Option<KnowledgePanel>,
     knowledge_job: Option<u64>,
     knowledge_ticket: u64,
@@ -536,12 +552,20 @@ fn source_rows(items: &[history::WebSource]) -> ModelRc<SourceRow> {
 }
 fn turn(i: usize, text: &str, time: Option<&str>, sources: &[history::WebSource]) -> Turn {
     let mine = i.is_multiple_of(2);
+    let parts = history::blocks(text);
+    let digest = if mine { String::new() } else { local_preview::summary(text, &parts) };
     Turn {
+        has_html: !digest.is_empty() && (parts.iter().any(|b|b.code && b.language.eq_ignore_ascii_case("html")) || text.to_ascii_lowercase().contains("<html")),
+        hostable: !digest.is_empty() && local_preview::html(text).is_some(),
+        digest: digest.into(),
+        revealed: false,
         mine,
         author: if mine { "Você" } else { "Gume" }.into(),
         timestamp: time.unwrap_or_default().into(),
         body: text.into(),
         sources: source_rows(sources),
+        // History stores source links, but not verified article or summary metadata.
+        articles: ModelRc::default(),
         metrics: "".into(),
         reasoning: "".into(),
         reasoning_label: "Raciocínio do modelo".into(),
@@ -549,8 +573,7 @@ fn turn(i: usize, text: &str, time: Option<&str>, sources: &[history::WebSource]
         activity: ModelRc::default(),
         activity_summary: "".into(),
         blocks: ModelRc::new(VecModel::from(
-            history::blocks(text)
-                .into_iter()
+            parts.into_iter()
                 .map(|part| MessageBlock {
                     code: part.code,
                     language: part.language.into(),
@@ -562,6 +585,94 @@ fn turn(i: usize, text: &str, time: Option<&str>, sources: &[history::WebSource]
         )),
     }
 }
+fn public_article_rows(
+    turn_index: usize,
+    sources: &[history::WebSource],
+    receipts: &[research::ArticleCitation],
+) -> ModelRc<ArticleCard> {
+    // Resolve identity against the exact source list of this reply. Digest
+    // page IDs are not visual source indices (uncited pages may precede it).
+    let evidence: Vec<_> = receipts.iter().take(3).filter_map(|receipt| {
+        let mut candidates = sources.iter().enumerate()
+            .filter(|(_, source)| source.url == receipt.url);
+        let (source, entry) = candidates.next()?;
+        if candidates.next().is_some() || entry.from_cache {
+            return None;
+        }
+        let link = article_cards::SourceLink { turn: turn_index, source };
+        Some(article_cards::ArticleEvidence {
+            link,
+            opened_url: entry.url.as_str(),
+            cited_url: Some(receipt.url.as_str()),
+            kind: article_cards::PageKind::VerifiedArticle,
+            title: receipt.title.as_str(),
+            publisher: None,
+            summary: None,
+            from_cache: false,
+        })
+    }).collect();
+    let rows: Vec<_> = article_cards::build_cards(&evidence).into_iter().filter_map(|card| {
+        let source_index = i32::try_from(card.link.source).ok()?;
+        Some(ArticleCard {
+            title: card.title.into(),
+            domain: format!("{} · Fonte citada", card.domain).into(),
+            summary: "".into(),
+            image: slint::Image::default(),
+            has_image: false,
+            source_index,
+        })
+    }).collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+#[cfg(feature = "qa")]
+fn chat_preview_article_rows(
+    turn_index: usize,
+    sources: &[history::WebSource],
+    evidence: &[article_cards::ArticleEvidence<'_>],
+    images: &[Option<slint::Image>],
+) -> ModelRc<ArticleCard> {
+    // QA supplies this evidence and local illustrations explicitly. Production
+    // history never guesses article kind, excerpts, thumbnails, or destinations.
+    let evidence: Vec<_> = evidence
+        .iter()
+        .take(24)
+        .copied()
+        .filter(|row| {
+            row.link.turn == turn_index
+                && sources.get(row.link.source).is_some_and(|source| {
+                    source.url == row.opened_url && source.from_cache == row.from_cache
+                })
+        })
+        .collect();
+    let rows: Vec<_> = article_cards::build_cards(&evidence)
+        .into_iter()
+        .take(3)
+        .filter_map(|card| {
+            let source_index = i32::try_from(card.link.source).ok()?;
+            let source = sources.get(card.link.source)?;
+            if source.from_cache != card.from_cache {
+                return None;
+            }
+            let image = images.get(card.link.source).and_then(Option::as_ref);
+            let display_source = if card.publisher.eq_ignore_ascii_case(&card.domain) {
+                card.domain
+            } else {
+                format!("{} · {}", card.publisher, card.domain)
+            };
+            Some(ArticleCard {
+                title: card.title.into(),
+                domain: display_source.into(),
+                summary: card.summary.unwrap_or_default().into(),
+                image: image.cloned().unwrap_or_default(),
+                has_image: image.is_some(),
+                source_index,
+            })
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
 impl State {
     fn refresh_conversation(&self, a: &App) {
         let title = self
@@ -691,7 +802,7 @@ impl State {
         let mut rows = Vec::new();
         for (name, description, use_text) in options
             .into_iter()
-            .filter(|(name, _, _)| name.starts_with(&prefix))
+            .filter(|(name, _, _)| name.starts_with(&prefix) && (a.get_agent() || name != "loop"))
             .take(7)
         {
             let label = format!("/{name}");
@@ -827,6 +938,7 @@ impl State {
     }
 
     fn refresh_task_view(&mut self, a: &App) {
+        a.set_task_preview_available(self.current_task.as_ref().and_then(creation::preview_index).is_some());
         let Some(t) = &self.current_task else {
             a.set_task_present(false);
             a.set_task_resumable(false);
@@ -837,6 +949,21 @@ impl State {
             return;
         };
         a.set_task_present(true);
+        a.set_supervised_task(t.project_supervision.is_some());
+        a.set_project_next(Self::task_model_text(&t.next_step, 350).into());
+        a.set_used_steps((t.usage.steps as f32 / t.budget.max_steps.max(1) as f32).min(1.0));
+        a.set_project_usage(format!("Etapa {}/{} · {} tokens",t.usage.steps,t.budget.max_steps,t.usage.tokens).into());
+        let files = match t.artifacts.len() {
+            0 => "Nenhum arquivo".to_string(),
+            1 => "1 arquivo".to_string(),
+            n => format!("{n} arquivos"),
+        };
+        let status = match &t.verification {
+            Some(v) if v.passed => "Verificação registrada",
+            Some(_) => "Verificação não confirmada",
+            None => "Validação pendente",
+        };
+        a.set_project_evidence(format!("{files} · {status}").into());
         a.set_task_research_consolidating(t.phase == task::Phase::Consolidating);
         if t.phase == task::Phase::Synthesizing {
             a.set_task_research_active(false);
@@ -845,15 +972,17 @@ impl State {
             Self::research_balance_text(t, a.get_task_research_active()).into(),
         );
         a.set_task_objective(Self::task_model_text(&t.objective, 180).into());
-        a.set_task_phase(
-            match t.phase {
+        let phase_label = match t.phase {
                 task::Phase::Paused => "Pausado",
                 task::Phase::Consolidating => "Consolidando fontes",
                 task::Phase::Synthesizing => "Preparando a síntese",
                 _ => t.phase.label(),
-            }
-            .into(),
-        );
+        };
+        a.set_task_phase(if t.project_supervision.is_some() {
+            format!("Projeto Autônomo · {phase_label}").into()
+        } else {
+            phase_label.into()
+        });
         a.set_task_mood(
             match t.phase {
                 task::Phase::Completed => "complete",
@@ -966,6 +1095,22 @@ impl State {
         format!("{day:02}/{month:02}/{year} UTC")
     }
 
+    fn project_checklist(items: &[String]) -> String {
+        if items.is_empty() {
+            return "O Supervisor ainda não registrou critérios.\n\n".into();
+        }
+        let mut lines = String::from("Critérios do Supervisor · plano para conferência\n");
+        for (i, item) in items.iter().take(8).enumerate() {
+            let clean = Self::task_model_text(item, 341);
+            let text = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+            let preview: String = text.chars().take(340).collect();
+            let suffix = if clean.chars().count() > 340 { "…" } else { "" };
+            lines.push_str(&format!("{}. {preview}{suffix}\n", i + 1));
+        }
+        lines.push('\n');
+        lines
+    }
+
     fn show_task_details(&mut self, a: &App) {
         if !self.task_visible(a) {
             return;
@@ -981,6 +1126,18 @@ impl State {
             Self::task_model_text(&t.next_step, 600),
             a.get_task_budget(),
         );
+        if let Some(state) = &t.project_supervision {
+            detail = format!(
+                "{} · {}\n\n{}\n\n{}\n{}\n\n{}",
+                a.get_task_phase(), a.get_task_elapsed(),
+                Self::task_model_text(&t.objective, 750),
+                a.get_project_usage(), a.get_project_evidence(),
+                Self::project_checklist(&state.requirements),
+            );
+            if !t.next_step.trim().is_empty() {
+                detail.push_str(&format!("Próximo passo\n{}\n\n", Self::task_model_text(&t.next_step, 600)));
+            }
+        }
         if let Some(b) = &t.research_balance {
             detail.push_str(&format!(
                 "Orçamento aprovado: {} buscas, {} leituras e ~{} tokens de conteúdo.\nUso registrado: {} buscas, {} leituras e ~{} tokens de conteúdo.\n{}\n\n",
@@ -1029,7 +1186,9 @@ impl State {
             }
             detail.push('\n');
         }
-        detail.push_str("Fontes abertas · não são confirmação automática\n");
+        if t.project_supervision.is_none() || !t.evidence.is_empty() {
+            detail.push_str("Fontes abertas · não são confirmação automática\n");
+        }
         for source in t.evidence.iter().take(24) {
             if let Some(url) = source["url"]
                 .as_str()
@@ -1084,13 +1243,16 @@ impl State {
             .conversation_key()
             .ok_or("Não foi possível vincular a tarefa à conversa.")?;
         let project = chat::safe(&self.folder, ".")?;
-        let task = task::Task::new(
+        let mut task = task::Task::new(
             format!("{:032}", stamp()),
             conversation,
             project.clone(),
             Self::task_model_text(prompt, 12_000),
             task::Budget::default(),
         )?;
+        if a.get_project_mode() {
+            task.project_supervision = Some(crate::project_supervisor::State::default());
+        }
         let history = self.file.clone().ok_or("Conversa local indisponível.")?;
         if self.revision.is_none() {
             let label = task
@@ -1171,6 +1333,14 @@ impl State {
             saved.task.usage.steps,
             saved.task.artifacts.len(),
         );
+        if saved.task.project_supervision.is_some() {
+            let preview = format!("{text}\n\nO Projeto Autônomo retoma sem pesquisa na Internet.");
+            self.present_review(a, Review::TaskResume(Box::new(TaskStart {
+                resume: Some(saved),
+                research: None,
+            })), preview);
+            return Ok(());
+        }
         let research_finished = saved.task.has_finished_research();
         let was_closed_public = saved.task.research_record.as_ref().is_some_and(|r|
             r["current_turn"]["plan"]["closed_public_queries"] == true);
@@ -1249,6 +1419,7 @@ impl State {
                 self.generation = self.generation.wrapping_add(1);
                 self.pending_tools.clear();
                 self.pending_sources.clear();
+                self.pending_articles.clear();
                 self.pending_reasoning.clear();
                 self.pending_telemetry = None;
                 self.pending_checkpoint = None;
@@ -1303,7 +1474,17 @@ impl State {
     ) -> Result<()> {
         self.start_turn_input(a,prompt,replacing,request,None)
     }
-    fn start_turn_input(&mut self,a:&App,prompt:String,replacing:bool,request:TaskStart,image:Option<Arc<vision::Selected>>) -> Result<()> {
+    fn start_turn_input(&mut self,a:&App,prompt:String,replacing:bool,mut request:TaskStart,image:Option<Arc<vision::Selected>>) -> Result<()> {
+        let project_mode = request.resume.as_ref().map_or_else(
+            || a.get_project_mode(),
+            |saved| saved.task.project_supervision.is_some(),
+        );
+        if project_mode && request.research.is_some() {
+            return Err("O Projeto Autônomo não usa pesquisa na Internet. Envie o objetivo novamente sem o plano de pesquisa.".into());
+        }
+        if project_mode && image.is_some() {
+            return Err("Projeto Autônomo não aceita imagens. Remova o anexo ou mude para Só Chat para usá-lo.".into());
+        }
         if image.is_some() && (replacing || a.get_agent() || !self.session.engine.is_basalt() || !a.get_vision_ready()) {
             return Err("Use o Chat com o motor Basalt local e visão ativada.".into());
         }
@@ -1321,6 +1502,7 @@ impl State {
         if replacing && !self.can_replace_last(a) {
             return Err("Só é possível substituir a última troca de mensagens do Chat.".into());
         }
+        let accepted = Instant::now();
         let agent = a.get_agent();
         let cycles = if agent && a.get_looping() {
             Some(chat::cycles(
@@ -1332,23 +1514,40 @@ impl State {
         } else {
             None
         };
-        let auto = self.session.auto_research();
-        let level = if auto { InternetLevel::Fast } else { self.session.internet_level() };
-        let auto_proposal = if auto && image.is_none() && cycles.is_none()
+        let auto = !project_mode && self.session.auto_research();
+        let level = if project_mode { InternetLevel::Off } else if auto { InternetLevel::Fast } else { self.session.internet_level() };
+        let catalog = auto && self.session.catalog_research();
+        let mut auto_proposal = if auto && !task::local_audit(&prompt) && image.is_none() && cycles.is_none()
             && !self.session.plan && request.research.is_none() && request.resume.is_none()
             && (!agent || self.missing.is_none()) {
-            crate::auto_policy::suggest(&prompt)
+            if catalog { crate::auto_policy::catalog_plan(&prompt) }
+            else { crate::auto_policy::suggest(&prompt) }
         } else { None };
+        // Only a fresh Send from the explicitly selected public catalog mode can
+        // skip scope review. Durable-task recovery, arbitrary topics and model
+        // replies do not enter this branch.
+        if catalog && let Some(plan) = auto_proposal.take() {
+            request.research = Some((plan, level));
+        }
+        // Resolve only local implementation intent after web decisions. Never
+        // pass old conversation text to the automatic public query planner.
+        let prompt = if agent && !replacing && !self.session.plan && !self.history_root_unbound
+            && self.missing.is_none() && request.resume.is_none() && request.research.is_none()
+            && !a.get_task_research_armed() && cycles.is_none() && self.file.is_some()
+        {
+            task::site_followup(&prompt, &self.history)
+                .map(|goal| format!("{goal}\n\nConfirmação do usuário: {prompt}")).unwrap_or(prompt)
+        } else { prompt };
         let intent = task::intent(&prompt);
         let durable = agent
             && !self.session.plan
             && self.missing.is_none()
             && cycles.is_none()
-            && (intent != task::Intent::Answer
+            && (project_mode || task::local_audit(&prompt) || intent != task::Intent::Answer
                 || request.resume.is_some()
                 || request.research.is_some()
                 || a.get_task_research_armed() || auto_proposal.is_some());
-        let manual_proposal = !auto && durable && request.resume.is_none()
+        let manual_proposal = !project_mode && !auto && durable && request.resume.is_none()
             && request.research.is_none() && a.get_task_research_armed() && level != InternetLevel::Off;
         if let Some(plan) = if manual_proposal {
             Some(research::Plan::new(&prompt, task::is_creative_research(&prompt))?)
@@ -1369,6 +1568,8 @@ impl State {
         }
         let TaskStart { resume, research } = request;
         let web_turn = web::Turn::new(self.root.clone());
+        #[cfg(feature = "qa")]
+        if self.testing && catalog { web_turn.deny_fixture_public_network(); }
         web_turn.set_research_level(if auto && research.is_none() { InternetLevel::Off } else { level });
         let auto_chat = !agent && research.as_ref().is_some_and(|(plan,_)| plan.public_queries().is_some());
         let authorized = research.is_some();
@@ -1376,7 +1577,8 @@ impl State {
             if (!durable && !auto_chat) || grant_level != level || level == InternetLevel::Off || (auto != plan.public_queries().is_some()) {
                 return Err("O modo de Internet mudou; revise novamente a pesquisa.".into());
             }
-            web_turn.activate(plan, grant_level)?;
+            if catalog { web_turn.activate_catalog(plan, grant_level)?; }
+            else { web_turn.activate(plan, grant_level)?; }
         }
         let durable_task = if durable {
             Some(match &resume {
@@ -1420,6 +1622,7 @@ impl State {
         self.pending_checkpoint = checkpoint.clone();
         self.pending_tools.clear();
         self.pending_sources.clear();
+        self.pending_articles.clear();
         self.pending_telemetry = None;
         self.pending_reasoning.clear();
         self.pending_solution = None;
@@ -1441,6 +1644,14 @@ impl State {
         a.set_task_research_active(authorized);
         self.refresh_task_view(a);
         a.set_conversation_view(0);
+        let tools = crate::response_metrics::mode();
+        // Compound jobs may run multiple generations and transform the returned text.
+        // Do not label an inner call as their final response or infer a finish reason.
+        let direct = !agent && !auto_chat && image.is_none() && durable_task.is_none() && cycles.is_none();
+        self.b4.pending = if direct && (tools.inspector || tools.verifier) {
+            self.b4.next_turn = self.b4.next_turn.wrapping_add(1);
+            Some(B4Turn::accepted(self.b4.next_turn, accepted))
+        } else { None };
         self.display(a, Some("…"));
         let (tx, rx) = mpsc::channel();
         self.worker = Some(rx);
@@ -1473,7 +1684,13 @@ impl State {
                     },
                 );
                 let result = task_state
-                    .and_then(|record| task.run_task(&history, &root, (&profile, &effort), record))
+                    .and_then(|record| {
+                        if record.project_supervision.is_some() {
+                            task.run_project_task(&history, &root, (&profile, &effort), record)
+                        } else {
+                            task.run_task(&history, &root, (&profile, &effort), record)
+                        }
+                    })
                     .map_err(|err| err.to_string());
                 let _ = tx.send(Event::TaskDone(result));
                 return;
@@ -1496,6 +1713,7 @@ impl State {
         self.timestamps.extend(pair.timestamps);
         self.tools.push(pair.tools);
         self.sources.push(pair.sources);
+        self.articles.push(pair.articles);
         self.telemetry.push(pair.telemetry);
         self.reasoning.push(pair.reasoning);
         self.checkpoints.push(pair.checkpoint);
@@ -1513,6 +1731,7 @@ impl State {
             timestamps: [beg, end],
             tools: self.tools.pop().unwrap_or_default(),
             sources: self.sources.pop().unwrap_or_default(),
+            articles: self.articles.pop().unwrap_or_default(),
             telemetry: self.telemetry.pop().flatten(),
             reasoning: self.reasoning.pop().unwrap_or_default(),
             checkpoint: self.checkpoints.pop().flatten(),
@@ -1523,6 +1742,12 @@ impl State {
 
     fn commit_reply(&mut self, a: &App, answer: String) -> Result<bool> {
         let replacing = std::mem::take(&mut self.replacing);
+        let final_index = if replacing { self.history.len().saturating_sub(1) } else { self.history.len() + 1 };
+        let mut metrics = self.b4.pending.take();
+        let had_first = metrics.as_ref().is_some_and(|turn| turn.first_applied.is_some());
+        // The last model row is the only previous snapshot; do not retain a second copy.
+        let final_changed = metrics.is_some() && crate::response_metrics::mode().inspector && !answer.trim().is_empty() && (!had_first || a.get_turns()
+            .row_data(final_index).is_none_or(|old| old.body.as_str() != answer));
         let rollback = replacing.then(|| self.pop_pair());
         let checkpoint = self.pending_checkpoint.take().and_then(|turn| turn.id());
         let new = PairData {
@@ -1530,6 +1755,7 @@ impl State {
             timestamps: [Some(self.sent_at.clone()), Some(windows::local_time())],
             tools: std::mem::take(&mut self.pending_tools),
             sources: std::mem::take(&mut self.pending_sources),
+            articles: std::mem::take(&mut self.pending_articles),
             telemetry: self.pending_telemetry.take(),
             reasoning: std::mem::take(&mut self.pending_reasoning),
             checkpoint,
@@ -1549,6 +1775,14 @@ impl State {
             }
         }
         self.display(a, None);
+        if let Some(mut turn) = metrics.take() {
+            let ended = Instant::now();
+            if final_changed { turn.applied(ended); }
+            self.b4.insert(B4Reply { conversation: self.b4_conversation(), row: final_index, turn, ended, stopped: false });
+        } else if replacing {
+            let key = self.b4_conversation();
+            self.b4.replies.retain(|r| r.row != final_index || r.conversation != key);
+        }
         if !self.testing {
             self.list(a)?;
         }
@@ -1647,7 +1881,10 @@ impl State {
                     interrupted_trail: Some(&self.activities.interrupted),
                 },
             )?;
-            self.revision = Some(history::save(&self.root, path, self.revision, &data)?);
+            let old_revision = self.revision;
+            let new_revision = history::save(&self.root, path, old_revision, &data)?;
+            self.b4.rebind(path, old_revision, new_revision);
+            self.revision = Some(new_revision);
         }
         Ok(())
     }
@@ -1734,6 +1971,10 @@ impl State {
         self.list(a)
     }
     fn display(&mut self, a: &App, partial: Option<&str>) {
+        self.b4.view_epoch = self.b4.view_epoch.wrapping_add(1);
+        a.set_b4_view_epoch(self.b4.view_epoch);
+        let key = self.b4_conversation();
+        a.set_b4_interrupted(self.b4.last_interrupt.as_ref().is_some_and(|r| r.conversation == key));
         let history_len = if self.replacing && partial.is_some() {
             self.history.len().saturating_sub(2)
         } else {
@@ -1759,6 +2000,9 @@ impl State {
                 );
                 if !row.mine {
                     let n = i / 2;
+                    if let Some(cards) = self.articles.get(n) {
+                        row.articles = public_article_rows(i, sources, cards);
+                    }
                     if let Some(Some(telemetry)) = self.telemetry.get(n) {
                         row.metrics = telemetry.label(sources.len()).into();
                         if let Some(ms) = telemetry.reasoning_ms.filter(|&ms| ms > 0) {
@@ -1781,7 +2025,12 @@ impl State {
         self.link_history(&mut t);
         if let Some(part) = partial {
             t.push(turn(0, &self.prompt, Some(&self.sent_at), &[]));
-            t.push(turn(1, part, None, &[]))
+            let mut reply = turn(1, part, None, &[]);
+            if matches!(part.trim(), "" | "…" | "...") {
+                reply.body = "".into();
+                reply.blocks = ModelRc::default();
+            }
+            t.push(reply)
         }
         a.set_turns(ModelRc::new(VecModel::from(t)));
         a.set_can_copy_last(self.history.len() >= 2 && self.history.len().is_multiple_of(2));
@@ -1809,6 +2058,21 @@ impl State {
     }
     fn refresh_engine_ui(&self, a: &App) {
         let profile = &self.session.engine;
+        // Keep the server alias for API calls. Display only the configured file stem.
+        let model = (self.engine_ready && profile.is_basalt()).then(|| {
+            use std::io::Read;
+            let mut data = String::new();
+            windows::regular(&engine::config(profile.managed_root(&self.root))).ok()?
+                .take(256 * 1024).read_to_string(&mut data).ok()?;
+            let cfg: Value = serde_json::from_str(data.trim_start_matches('\u{feff}')).ok()?;
+            let selected = cfg["models"].as_array()?.iter()
+                .find(|item| item["alias"].as_str() == Some(profile.model()))?;
+            let label = Path::new(selected["model"].as_str()?).file_stem()?.to_str()?;
+            (!label.is_empty() && !label.chars().any(char::is_control)).then(||label.to_owned())
+        }).flatten();
+        a.set_active_model(if self.engine_ready {
+            model.as_deref().unwrap_or_else(||profile.model()).into()
+        } else {"Sem modelo".into()});
         a.set_engine_ready(self.engine_ready);
         a.set_engine_managed(self.engine_ready && profile.is_basalt());
         a.set_engine_name(
@@ -1823,6 +2087,8 @@ impl State {
     fn open_engine(&mut self, a: &App, onboarding: bool) {
         let profile = &self.session.engine;
         a.set_engine_kind(profile.kind().index());
+            a.set_found_models(ModelRc::default());
+            a.set_selecting_model(false);
         a.set_engine_endpoint(profile.endpoint().into());
         a.set_engine_model(profile.model().into());
         a.set_engine_folder("".into());
@@ -1900,6 +2166,8 @@ impl State {
             if a.get_engine_kind() != index {
                 let kind = engine::EngineKind::from_index(index);
                 a.set_engine_kind(index);
+            a.set_found_models(ModelRc::default());
+            a.set_selecting_model(false);
                 a.set_engine_endpoint(kind.default_endpoint().into());
                 a.set_engine_model("".into());
                 a.set_engine_feedback(
@@ -1932,6 +2200,8 @@ impl State {
             }
         };
         if op == "engine-test" {
+            a.set_found_models(ModelRc::default());
+            a.set_selecting_model(false);
             self.engine_probe = self.engine_probe.wrapping_add(1);
             let ticket = self.engine_probe;
             a.set_engine_testing(true);
@@ -2430,7 +2700,13 @@ impl State {
         }
     }
     fn show_knowledge(&mut self, a: &App, page: i32, prefix: String) {
+        // Explicit slash commands consume their draft. Opening the Library
+        // from a button uses the view directly and leaves that draft alone.
         a.set_draft("".into());
+        self.open_knowledge_view(a, page, prefix);
+    }
+
+    fn open_knowledge_view(&mut self, a: &App, page: i32, prefix: String) {
         a.set_page(page);
         if self.testing {
             let tail = if page == 7 {
@@ -2652,6 +2928,7 @@ impl State {
                     let prompt = saved.task.objective.clone();
                     self.reset_controls(a);
                     a.set_agent(true);
+                    a.set_project_mode(saved.task.project_supervision.is_some());
                     if let Some((plan, level)) = &request.research {
                         if plan.public_queries().is_some() {
                             self.session.select_auto_research();
@@ -2784,18 +3061,21 @@ impl State {
         a.set_research_panel_open(false);self.refresh_research_panel(a);
         self.clear_image(a);
         self.cancel_xray(a);
+        let keep_auto=self.session.auto_research() && !self.session.catalog_research();
         self.session.reset();
+        if keep_auto { self.session.select_auto_research(); }
         a.set_task_research_active(false);
         a.set_task_research_armed(false);
         a.set_plan(false);
         a.set_looping(false);
+        a.set_project_mode(false);
         a.set_verifier("".into());
         a.set_cycles("5".into());
         a.set_cycle("".into());
         a.set_snapshot_path("".into());
         a.set_skill("".into());
         a.set_auto_approve(false);
-        a.set_internet_level(0);
+        a.set_internet_level(if keep_auto {3} else {0});
         self.review.take();
         Self::clear_review(a);
     }
@@ -2810,6 +3090,18 @@ impl State {
             }
             None => (Transcript::default(), None),
         };
+        if path.is_some()
+            && data
+                .workspace_dir
+                .as_deref()
+                .is_none_or(|folder| folder != self.folder.as_path())
+            && !self.folder_change_allowed(a)
+        {
+            Self::folder_change_note(a);
+            return Ok(());
+        }
+        self.b4.pending = None;
+        self.b4.transient = self.b4.transient.wrapping_add(1);
         self.revision = revision;
         a.set_trajectory_groups(ModelRc::default());
         a.set_stat_metrics(ModelRc::default());
@@ -2834,6 +3126,7 @@ impl State {
         a.set_task_research_active(false);
         self.pending_tools.clear();
         self.pending_sources.clear();
+        self.pending_articles.clear();
         self.pending_telemetry = None;
         self.pending_reasoning.clear();
         self.pending_checkpoint = None;
@@ -2868,6 +3161,8 @@ impl State {
         self.compact_pairs = data.compact_pairs;
         self.tools = data.tools;
         self.sources = data.sources;
+        // No card receipts are saved or inferred from legacy transcripts.
+        self.articles = vec![Vec::new(); data.messages.len() / 2];
         self.telemetry = data.telemetry;
         self.checkpoints = data.checkpoints;
         self.chat_turns = data.chat_turns;
@@ -2910,11 +3205,98 @@ impl State {
         if !self.session.web.panel_is_watched() || (!self.session.auto_research() && !self.session.online()) {return None}
         self.session.web.panel_url(index)
     }
+    fn folder_change_allowed(&self, a: &App) -> bool {
+        a.get_draft().is_empty() && self.image.is_none()
+    }
+
+    fn folder_change_note(a: &App) {
+        a.set_note(
+            "O rascunho ou anexo continua nesta conversa. Copie ou limpe o texto e remova o anexo, se houver, antes de trocar de pasta."
+                .into(),
+        );
+    }
+
+    fn apply_folder_choice(&mut self, a: &App, chosen: Option<PathBuf>) -> Result<()> {
+        let Some(folder) = chosen else {
+            return Ok(());
+        };
+        if a.get_busy() || a.get_page() != 0 {
+            return Ok(());
+        }
+        if !self.folder_change_allowed(a) {
+            Self::folder_change_note(a);
+            return Ok(());
+        }
+        self.folder = folder;
+        set_project_display(a, &self.folder);
+        self.change(a, None)?;
+        a.set_agent(true);
+        if a.get_note().is_empty() {
+            let notice: SharedString =
+                "Pasta vinculada, sem autorizar alterações. Auto local desligado. Volte em Ajustes → Só Chat."
+                    .into();
+            a.set_folder_link_note(notice.clone());
+            a.set_note(notice);
+        }
+        Ok(())
+    }
+
     fn action(&mut self, a: &App, op: &str) -> Result<()> {
         if a.get_page()==0 && matches!(op,"research-panel-toggle"|"research-panel-close"){
             a.set_research_panel_open(op=="research-panel-toggle" && !a.get_research_panel_open());
             self.refresh_research_panel(a);
             return Ok(());
+        }
+        if a.get_page()==0 {
+            if op=="task-preview" && !a.get_busy() && self.site.is_none() {
+                let t = self.current_task.as_ref().ok_or("Tarefa indisponível.")?;
+                let page = creation::preview_page(t, &self.folder)?;
+                let site = local_preview::Site::start(page)?;
+                a.set_site_url(site.url().into());
+                self.site = Some(site);
+                a.set_note("Prévia do arquivo verificada neste PC. Encerre a prévia para desligar.".into());
+                return Ok(())
+            }
+            if op=="local-site-stop" {
+                self.site=None;
+                a.set_site_url("".into());
+                a.set_note("Hospedagem local encerrada.".into());
+                return Ok(())
+            }
+            if op=="local-site-open" || op=="local-site-copy" {
+                if let Some(site)=&self.site {
+                    if op=="local-site-open" {site.open()?;} else {
+                        site.verify()?;
+                        clipboard_win::set_clipboard_string(&site.url()).map_err(|_|"Não foi possível copiar o endereço.")?;
+                        a.set_note("Endereço local copiado.".into());
+                    }
+                }
+                return Ok(())
+            }
+            if let Some((cmd,index))=op.split_once(':')
+                && matches!(cmd,"code-view"|"local-host"|"site-draft")
+                && let Ok(i)=index.parse::<usize>() {
+                let turns=a.get_turns();
+                if let Some(mut row)=turns.row_data(i)
+                    && !row.mine && !row.digest.is_empty() && !a.get_busy() && i<self.history.len() && self.history[i]==row.body.as_str() {
+                    match cmd {
+                        "code-view"=>{row.revealed = !row.revealed; turns.set_row_data(i,row);}
+                        "local-host" if self.site.is_none() && row.hostable=>{
+                            let page=local_preview::html(&self.history[i]).ok_or("HTML incompleto.")?;
+                            let site=local_preview::Site::start(page)?;
+                            a.set_site_url(site.url().into());
+                            self.site=Some(site);
+                            a.set_note("Prévia verificada em memória. Encerre a prévia ou feche o Gume para desligar.".into());
+                        }
+                        "site-draft" if !a.get_agent() && a.get_draft().is_empty() && !a.get_image_attached() && i>0=>{
+                            let task=task::bounded_text(&self.history[i-1],800);
+                            a.set_draft(format!("Refaça o site em um único bloco HTML completo com CSS e JavaScript embutidos para a prévia local do Gume. Pedido original: {task}").into());
+                        }
+                        _=>()
+                    }
+                }
+                return Ok(())
+            }
         }
         if op == "restore" {
             restore(a);
@@ -2942,6 +3324,7 @@ impl State {
                 return Ok(());
             }
             self.exiting = true;
+            self.memory_budget.reset(a);
             if a.get_working() {
                 return self.action(a, "stop");
             }
@@ -2954,6 +3337,12 @@ impl State {
             return Ok(());
         }
         if op == "stop" && a.get_working() {
+            if let Some(turn) = self.b4.pending.take() {
+                self.b4.last_interrupt = Some(B4Reply {
+                    conversation: self.b4_conversation(), row: 0, turn,
+                    ended: Instant::now(), stopped: true,
+                });
+            }
             self.session.web.clear();
             a.set_task_research_active(false);
             self.cancel.store(true, Ordering::Release);
@@ -2969,7 +3358,44 @@ impl State {
             a.set_note("Interrompendo…".into());
             return Ok(());
         }
+        if op == "b4-close" && matches!(a.get_page(), B4_INSPECTOR_PAGE | B4_VERIFIER_PAGE) {
+            self.b4.verify_target = None;
+            a.set_b4_verify_input("".into());
+            a.set_b4_verify_result("".into());
+            a.set_page(0);
+            a.invoke_qa_focus_prompt();
+            return Ok(());
+        }
         if self.exiting || a.get_working() && self.cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // This route has no model tool, slash-command or saved-transcript equivalent.
+        if op == "settings-hub" && a.get_page()==0 {
+            a.set_page(31);
+            return Ok(());
+        }
+        if a.get_page()==31 {
+            match op {
+                "settings-public-toggle" if self.session.catalog_research() => {
+                    self.session.set_internet(InternetLevel::Off);
+                    a.set_internet_level(0);
+                    a.set_task_research_armed(false);
+                    a.set_task_research_active(false);
+                    self.generation += 1;
+                    self.refresh_research_panel(a);
+                    a.set_note("Pesquisa automática desligada. Novos acessos foram bloqueados.".into());
+                }
+                "settings-public-toggle" if !a.get_busy() && !a.get_project_mode() => {
+                    self.session.select_catalog_research();
+                    a.set_internet_level(4);
+                    a.set_task_research_armed(false);
+                    a.set_note("Pesquisa pública automática ativa nesta conversa.".into());
+                }
+                "settings-engine" if !a.get_busy() => { a.set_page(0); return self.action(a,"settings"); }
+                "settings-perf" if !a.get_busy() && self.missing.is_none() => { a.set_page(0); return self.action(a,"perf"); }
+                "reject" | "settings-close" => {a.set_page(0);}
+                _ => {}
+            }
             return Ok(());
         }
         if op == "internet-auto" && a.get_page() == 0 && !a.get_busy() {
@@ -3074,8 +3500,17 @@ impl State {
         if op == "perf" || a.get_page() == 3 {
             return perf::action(self, a, op);
         }
-        if a.get_page() == 1 && op != "accept" && op != "reject" {
-            return Ok(());
+        if a.get_page() == 1 {
+            match op {
+                "memory-check" if self.engine_ready && self.session.engine.is_basalt() => {
+                    self.memory_budget.start(a, self.session.engine.managed_root(&self.root).to_owned());
+                    return Ok(());
+                }
+                "memory-reset" => { self.memory_budget.reset(a); return Ok(()); }
+                "accept" if a.get_budget_busy() => return Ok(()),
+                "accept" | "reject" => self.memory_budget.reset(a),
+                _ => return Ok(()),
+            }
         }
         a.set_note("".into());
         match op {
@@ -3099,25 +3534,17 @@ impl State {
                 }
             }
             "engine-settings" => self.open_engine(a, !self.engine_ready),
+            "command-project" if !a.get_agent() && !a.get_draft().trim().is_empty()
+                && self.image.is_none() && !self.editing_last && !a.get_draft().trim_start().starts_with('/') => {
+                a.set_project_offer(true);
+            }
             "command-project" => self.action(a, "folder")?,
             "command-web" => {
                 self.action(a, "chat-mode")?;
                 self.action(a, "internet-deep")?;
                 a.set_note("Pesquisa aprofundada pronta. Envie sua pergunta; cada consulta externa ainda pede aprovação.".into());
             }
-            "command-library" => {
-                if self.missing.is_some() {
-                    return Err("Abra um projeto para consultar a biblioteca com BM25.".into());
-                }
-                self.action(a, "agent-mode")?;
-                if a.get_draft().trim().is_empty() {
-                    a.set_draft("Consulte a biblioteca local (BM25) sobre: ".into());
-                }
-                a.set_note(
-                    "Complete a pergunta e envie, ou use /conhecimento para o inventário offline."
-                        .into(),
-                );
-            }
+            "command-library" => self.open_knowledge_view(a, 8, String::new()),
             "command-loop" => {
                 if self.missing.is_some() {
                     return Err("Abra um projeto antes de configurar o Loop.".into());
@@ -3169,7 +3596,7 @@ impl State {
                     let _ = tx.send(Event::Backup(result));
                 });
             }
-            "plan" | "loop" => {
+            "plan" | "loop" | "project-mode" => {
                 if !a.get_agent() || a.get_missing() {
                     return Err("Ative Agente e escolha um projeto".into());
                 }
@@ -3177,15 +3604,13 @@ impl State {
                 a.set_auto_approve(false);
                 a.set_snapshot_path("".into());
                 a.set_cycle("".into());
-                if op == "plan" {
-                    self.session.plan = !self.session.plan;
-                    a.set_plan(self.session.plan);
-                    a.set_looping(false)
-                } else {
-                    a.set_looping(!a.get_looping());
-                    self.session.plan = false;
-                    a.set_plan(false)
-                }
+                let plan = op == "plan" && !self.session.plan;
+                let looping = op == "loop" && !a.get_looping();
+                let project_mode = op == "project-mode" && !a.get_project_mode();
+                self.session.plan = plan;
+                a.set_plan(plan);
+                a.set_looping(looping);
+                a.set_project_mode(project_mode);
                 self.generation += 1;
             }
             "new" | "clear-conversation" => {
@@ -3204,15 +3629,15 @@ impl State {
                 a.set_note("Contexto compactado. Mensagens originais preservadas.".into());
             }
             "folder" => {
-                if let Some(p) = rfd::FileDialog::new()
-                    .set_directory(&self.folder)
-                    .pick_folder()
-                {
-                    self.folder = p;
-                    set_project_display(a, &self.folder);
-                    self.change(a, None)?;
-                    a.set_agent(true)
+                if !self.folder_change_allowed(a) {
+                    Self::folder_change_note(a);
+                    return Ok(());
                 }
+                let chosen = rfd::FileDialog::new()
+                    .set_title("Escolha a pasta em que o Agente vai trabalhar")
+                    .set_directory(&self.folder)
+                    .pick_folder();
+                self.apply_folder_choice(a, chosen)?;
             }
             "logs" => {
                 std::process::Command::new("notepad.exe")
@@ -3255,6 +3680,7 @@ impl State {
                         .into(),
                 );
                 a.set_lazy(v["server"]["lazy"] == true);
+                self.memory_budget.reset(a);
                 a.set_page(1);
             }
             "reject" => a.set_page(0),
@@ -3289,7 +3715,28 @@ impl State {
                     }
                 }
             }
-            "send" => {
+            "dismiss-project" => a.set_project_offer(false),
+            "project-draft" if a.get_project_offer() && !a.get_agent() && a.get_page()==0
+                && self.image.is_none() && !self.editing_last && !a.get_draft().trim().is_empty() => {
+                // Only this explicit action transfers the typed text to a new conversation.
+                // The ordinary folder picker retains its draft guard.
+                let draft=a.get_draft();
+                let Some(folder)=rfd::FileDialog::new()
+                    .set_title("Escolha o projeto para o rascunho. Nenhuma tarefa será iniciada.")
+                    .set_directory(&self.folder).pick_folder() else {return Ok(())};
+                if a.get_draft()!=draft || a.get_busy() || a.get_page()!=0 || self.image.is_some() {
+                    return Ok(());
+                }
+                a.set_draft("".into());
+                let result=self.apply_folder_choice(a, Some(folder));
+                a.set_draft(draft);
+                result?;
+                a.set_project_offer(false);
+                a.set_note("Rascunho no Agente. Confira a pasta e envie para começar.".into());
+                a.invoke_qa_focus_prompt();
+            }
+            "send" | "chat-only" => {
+                if op=="chat-only" && (!a.get_project_offer() || a.get_agent()) {return Ok(());}
                 let mut prompt = a.get_draft().trim().to_string();
                 if let Some(image)=self.image.clone(){
                     if prompt.is_empty(){prompt=vision::DEFAULT_PROMPT.into();}
@@ -3298,6 +3745,11 @@ impl State {
                 if self.editing_last {
                     return self.start_turn(a, prompt, true);
                 }
+                if op=="send" && !a.get_agent() && task::needs_project(&prompt) {
+                    a.set_project_offer(true);
+                    return Ok(());
+                }
+                a.set_project_offer(false);
                 if matches!(prompt.as_str(), "/backup" | "/loop") {
                     let op = prompt[1..].to_string();
                     self.action(a, &op)?;
@@ -3493,6 +3945,7 @@ impl State {
                     }
                     self.pending_tools.clear();
                     self.pending_sources.clear();
+                    self.pending_articles.clear();
                     self.display(a, None);
                     a.set_note(
                         if visual {
@@ -3592,6 +4045,18 @@ impl State {
             Event::DraftChanged => self.refresh_commands(a),
             Event::Regenerate => self.regenerate(a)?,
             Event::EditLast => self.edit_last(a)?,
+            Event::B4Inspect(row, epoch) => self.b4_inspect(a, row, epoch),
+            Event::B4Verify(row, epoch) => self.b4_open_verifier(a, row, epoch),
+            Event::B4VerifyRun(rule, input, serial) => self.b4_run_verifier(a, rule, input.as_str(), serial),
+            Event::ResponseEvidence(evidence) => {
+                if a.get_working()
+                    && !self.cancel.load(Ordering::Acquire)
+                    && let Some(turn) = self.b4.pending.as_mut()
+                    && evidence.timeline.turn_started >= turn.accepted && turn.evidence.is_none()
+                {
+                    turn.evidence = Some(evidence);
+                }
+            }
             Event::ReplyTelemetry(telemetry, reasoning) => {
                 if a.get_working() && !self.prompt.is_empty() {
                     self.pending_telemetry = Some(telemetry);
@@ -3632,6 +4097,13 @@ impl State {
                     history::merge_sources(&mut self.pending_sources, sources);
                 }
             }
+            Event::PublicArticles(receipts) => {
+                // The validated public reply publishes receipts on the same
+                // worker channel immediately before Done, never for Agent.
+                if a.get_working() && self.pending_chat && !self.cancel.load(Ordering::Acquire) {
+                    self.pending_articles = receipts;
+                }
+            }
             Event::OpenSource(turn, index) => {
                 if a.get_page() == 0
                     && turn >= 0
@@ -3653,12 +4125,14 @@ impl State {
                 if self.engine_ready && self.session.engine.is_basalt() {
                     self.activity_health(&h);
                     Self::apply_engine_health(a, &h);
+                    if a.get_page()==1 && (a.get_loaded() || a.get_model_starting()) { self.memory_budget.reset(a); }
                 }
             }
             Event::ProfileHealth(epoch, health) => {
                 if self.engine_ready && epoch == self.engine_epoch {
                     self.activity_health(&health);
                     Self::apply_engine_health(a, &health);
+                    if a.get_page()==1 && (a.get_loaded() || a.get_model_starting()) { self.memory_budget.reset(a); }
                 }
             }
             Event::EngineProbe(ticket, result) => {
@@ -3671,19 +4145,21 @@ impl State {
                             );
                         }
                         Ok(models) => {
-                            if a.get_engine_kind() != 0
-                                && a.get_engine_model().trim().is_empty()
-                                && let Some(first) = models.first()
-                            {
-                                a.set_engine_model(first.as_str().into());
+                            let count = models.len();
+                            if a.get_engine_kind() != 0 {
+                                let chosen = a.get_engine_model();
+                                let known = models.iter().any(|id| id == chosen.as_str());
+                                a.set_found_endpoint(a.get_engine_endpoint());
+                                a.set_found_models(ModelRc::new(VecModel::from(
+                                    models.iter().map(|m| SharedString::from(m.as_str())).collect::<Vec<_>>(),
+                                )));
+                                if count == 1 && chosen.trim().is_empty() {
+                                    a.set_engine_model(models[0].as_str().into());
+                                } else if count > 1 || !known {
+                                    a.set_selecting_model(true);
+                                }
                             }
-                            a.set_engine_feedback(
-                                format!(
-                                    "Conexão local confirmada. {} modelo(s) anunciado(s).",
-                                    models.len()
-                                )
-                                .into(),
-                            );
+                            a.set_engine_feedback(format!("Conexão confirmada · {count} modelo(s) disponíveis. Confira a seleção antes de salvar.").into());
                         }
                         Err(error) => {
                             a.set_engine_feedback(format!("Conexão não confirmada: {error}").into())
@@ -3799,7 +4275,12 @@ impl State {
                     self.history.len() + 1
                 };
                 if turns.row_count() == index + 1 {
+                    let advances = crate::response_metrics::mode().inspector && self.b4.pending.is_some() && !s.trim().is_empty() && turns.row_data(index)
+                        .is_some_and(|old| old.body.as_str() != s);
                     turns.set_row_data(index, turn(index, &s, None, &[]));
+                    if advances && let Some(turn) = self.b4.pending.as_mut() {
+                        turn.applied(Instant::now());
+                    }
                     if a.get_conversation_view() == 0 {
                         Self::scroll_down(a);
                     }
@@ -3862,6 +4343,8 @@ impl State {
                     ));
                 }
                 if let Err(e) = res {
+                    self.b4.pending = None;
+                    self.pending_articles.clear();
                     if chat {
                         let visual=self.recover_turn_draft(a);
                         let checkpoint_kept =
@@ -3901,7 +4384,7 @@ impl State {
                     // uncertainty signal and a safely mapped public topic can propose
                     // one reviewed retry. Keep the first reply if the user refuses.
                     let retry_plan = if !visual && self.pending_chat && !self.replacing
-                        && self.session.auto_research()
+                        && self.session.auto_research() && !self.session.catalog_research()
                         && self.session.web.research_snapshot()["plan"].is_null() {
                         crate::auto_policy::after_uncertain(&self.prompt, &reply)
                     } else { None };
@@ -3974,6 +4457,9 @@ fn sprint9_smoke(a: &App, mut state: State) -> Result<()> {
                 match state.step {
                     0 => {
                         a.set_agent(false);
+                        assert_eq!(a.get_internet_level(), 3);
+                        assert!(state.session.auto_research() && !state.session.online());
+                        state.action(&a, "internet-off")?;
                         assert_eq!(a.get_internet_level(), 0);
                         state.action(&a, "internet-fast")?;
                         assert_eq!(state.session.internet_level(), InternetLevel::Fast);
@@ -4056,7 +4542,7 @@ fn sprint10_smoke(a: &App, mut state: State) -> Result<()> {
         content: "O verificador local de teste registrou E0382 após consumir um valor. A fixture mudou a chamada para usar uma referência; o verificador retornou código 0.".into(),
         source: "Verificador local do Loop (QA)".into(),
         version: Some("1.0.0".into()),
-        project: Some("Bobo-QA".into()),
+        project: Some("Gume-QA".into()),
         ttl_days: 30,
         tags: vec!["rust".into(), "loop".into()],
         validated_local: true,
@@ -4490,6 +4976,7 @@ fn sprint13_smoke(a: &App, mut state: State) -> Result<()> {
                     state.timestamps.clear();
                     state.tools.clear();
                     state.sources.clear();
+    state.articles.clear();
                     state.telemetry.clear();
                     state.reasoning.clear();
                     state.checkpoints.clear();
@@ -4505,7 +4992,7 @@ fn sprint13_smoke(a: &App, mut state: State) -> Result<()> {
                     state.push_pair(PairData {
                         text: ["Atualize a taxa da fixture para 12.".into(), "Alterei somente o retorno de taxa().".into()],
                         timestamps: [Some("02:10".into()), Some("02:10".into())],
-                        tools: vec!["edit_file: sucesso".into()], sources: vec![],
+                        tools: vec!["edit_file: sucesso".into()], sources: vec![], articles: vec![],
                         telemetry: None, reasoning: String::new(), checkpoint: turn.id(), chat: false, trail: Default::default(),
                     });
                     a.set_busy(true);
@@ -4774,6 +5261,7 @@ fn polish_action_regression(a: &App, state: &mut State) -> Result<()> {
         timestamps: [Some("12:30".into()), Some("12:30".into())],
         tools: vec!["edit_file: sucesso".into()],
         sources: vec![],
+        articles: vec![],
         telemetry: None,
         reasoning: String::new(),
         checkpoint: Some(id.clone()),
@@ -4785,6 +5273,7 @@ fn polish_action_regression(a: &App, state: &mut State) -> Result<()> {
         timestamps: [Some("12:31".into()), Some("12:31".into())],
         tools: vec![],
         sources: vec![],
+        articles: vec![],
         telemetry: None,
         reasoning: String::new(),
         checkpoint: None,
@@ -5444,8 +5933,8 @@ fn polish_first_prompt(a: &App, state: &mut State, events: &mpsc::Receiver<Event
     use std::{io::{BufRead, BufReader, Read, Write}, net::{Ipv4Addr, TcpListener}};
     const PROMPT: &str = "Primeira mensagem da fixture visual";
     const REPLY: &str = "Resposta isolada do teste de layout.";
-    if !a.get_qa_prompt_centered() || a.get_turns().row_count() != 0 {
-        return Err("O teste de primeiro envio não começou com zero mensagens.".into());
+    if !a.get_qa_home_screen() || !a.get_qa_composer_docked() || a.get_turns().row_count() != 0 {
+        return Err("O primeiro envio exige chat vazio com compositor no rodapé.".into());
     }
     state.action(a, "chat-mode")?;
     state.action(a, "internet-off")?;
@@ -5506,7 +5995,7 @@ fn polish_first_prompt(a: &App, state: &mut State, events: &mpsc::Receiver<Event
     a.set_online(true);
     a.set_draft(PROMPT.into());
     a.invoke_qa_focus_prompt();
-    if !a.get_qa_prompt_focused() || !a.get_qa_prompt_centered() {
+    if !a.get_qa_prompt_focused() || !a.get_qa_home_screen() || !a.get_qa_composer_docked() {
         return Err("O foco ou a posição mudou antes de enviar.".into());
     }
     let enter: SharedString = char::from(slint::platform::Key::Return).to_string().into();
@@ -5520,14 +6009,15 @@ fn polish_first_prompt(a: &App, state: &mut State, events: &mpsc::Receiver<Event
     let during = center_box(a, 1)?;
     let area = center_box(a, 0)?;
     if !a.get_working() || a.get_turns().row_count() == 0 || !a.get_qa_prompt_focused()
-        || a.get_qa_prompt_centered() || during[1] < before[1] + 25.
+        || a.get_qa_home_screen() || !a.get_qa_composer_docked()
+        || ((during[1] + during[3]) - (before[1] + before[3])).abs() > 3.
         || (during[0] - before[0]).abs() > 0.75 || (during[2] - before[2]).abs() > 0.75
         || area[1] + area[3] - (during[1] + during[3]) > 30.
         || center_box(a, 3)?[3] != 0.
     {
         return Err(format!(
-            "Primeiro envio não moveu o prompt ao rodapé com foco: {before:?} -> {during:?}; área={area:?}; Trabalho={}, centro={}, foco={}, mensagens={}, ações_h={}.",
-            a.get_working(), a.get_qa_prompt_centered(), a.get_qa_prompt_focused(),
+            "Primeiro envio não preservou o prompt no rodapé com foco: {before:?} -> {during:?}; área={area:?}; Trabalho={}, tela vazia={}, foco={}, mensagens={}, ações_h={}.",
+            a.get_working(), a.get_qa_home_screen(), a.get_qa_prompt_focused(),
             a.get_turns().row_count(), center_box(a, 3)?[3],
         ).into());
     }
@@ -5544,7 +6034,7 @@ fn polish_first_prompt(a: &App, state: &mut State, events: &mpsc::Receiver<Event
         return Err(format!("Primeiro Enter gerou {user_turns} mensagens do usuário.").into());
     }
 
-    if a.get_qa_prompt_centered() || !a.get_qa_prompt_focused() || !a.get_draft().is_empty()
+    if a.get_qa_home_screen() || !a.get_qa_composer_docked() || !a.get_qa_prompt_focused() || !a.get_draft().is_empty()
         || a.get_turns().row_count()!=2 || a.get_turns().row_data(1).is_none_or(|row| row.body != REPLY)
         || (after[1] - during[1]).abs() > 1.5 || !a.invoke_qa_grid_aligned()
     {
@@ -5638,7 +6128,8 @@ fn polish_smoke(a: &App, mut state: State) -> Result<()> {
                 let composer = center_box(&a, 1)?;
                 let message_area = center_box(&a, 4)?;
                 let bounds = center_box(&a, 0)?;
-                if !a.get_qa_prompt_centered() || !(0. < composer[2] && composer[2] <= 780.5)
+                if !a.get_qa_home_screen() || !a.get_qa_composer_docked()
+                    || !(0. < composer[2] && composer[2] <= 780.5)
                     || (composer[0] - message_area[0]).abs() > 0.75
                     || (composer[2] - message_area[2]).abs() > 0.75
                 {
@@ -5740,10 +6231,11 @@ fn polish_smoke(a: &App, mut state: State) -> Result<()> {
                         return Err("Nova conversa não emitiu a ação esperada.".into());
                     }
                     state.on(&a, e)?;
-                    if !a.get_qa_prompt_centered() || a.get_turns().row_count()!=0 || !a.invoke_qa_grid_aligned() {
-                        return Err("Nova conversa não restaurou o eixo central.".into());
+                    if !a.get_qa_home_screen() || !a.get_qa_composer_docked()
+                        || a.get_turns().row_count()!=0 || !a.invoke_qa_grid_aligned() {
+                        return Err("Nova conversa não restaurou a tela vazia com compositor no rodapé.".into());
                     }
-                    report[mode]["checks"]["new_recenters"] = true.into();
+                    report[mode]["checks"]["new_keeps_composer_docked"] = true.into();
 
                     let sample = history::diff(
                         "fn mensagem() -> &str {\n    \"anterior\"\n}\n",
@@ -6007,6 +6499,17 @@ fn main() -> Result<()> {
     let polish_testing = cfg!(feature = "qa")
         && args.iter().any(|x| x == "--smoke")
         && args.iter().any(|x| x == "--polish");
+    let chat_preview_requested = args.iter().any(|x| x == "--chat-preview-qa");
+    if chat_preview_requested
+        && (!polish_testing
+            || args.len() != 4
+            || args
+                .iter()
+                .skip(1)
+                .any(|x| !matches!(x.as_str(), "--smoke" | "--polish" | "--chat-preview-qa")))
+    {
+        return Err("A prévia exige a fixture dedicada de QA: --smoke --polish --chat-preview-qa.".into());
+    }
     let sprint16_testing = cfg!(feature = "qa")
         && args.iter().any(|x| x == "--smoke")
         && args.iter().any(|x| x == "--sprint16");
@@ -6144,18 +6647,28 @@ fn main() -> Result<()> {
     if !testing && !windows::unique() {
         return Ok(());
     }
-    window_chrome::configure()?;
+    if chat_preview_requested {
+        #[cfg(feature = "qa")]
+        chat_preview_qa::install_platform()?;
+    } else {
+        window_chrome::configure()?;
+    }
     let a = App::new()?;
+    a.set_brand_icon(window_chrome::brand_icon()?);
     a.on_prompt_has_text(|draft| !draft.trim().is_empty());
     let (tx, rx) = mpsc::channel();
     let (cmd, cmdrx) = mpsc::channel();
     let folder = root.join("projetos/painel-workspace");
     fs::create_dir_all(&folder)?;
-    let (profile, profile_warning) = match engine::EngineProfile::load(&root) {
-        Ok(profile) => (profile, None),
-        Err(error) => (engine::EngineProfile::default(), Some(error.to_string())),
+    let (profile, profile_warning) = if chat_preview_requested {
+        (engine::EngineProfile::default(), None)
+    } else {
+        match engine::EngineProfile::load(&root) {
+            Ok(profile) => (profile, None),
+            Err(error) => (engine::EngineProfile::default(), Some(error.to_string())),
+        }
     };
-    let engine_ready = profile_warning.is_none()
+    let engine_ready = !chat_preview_requested && profile_warning.is_none()
         && (!profile.is_basalt() || State::usable_basalt(profile.managed_root(&root)));
     let engine_health = Arc::new(std::sync::Mutex::new(engine_ready.then(|| LiveEngine {
         epoch: 0,
@@ -6163,7 +6676,10 @@ fn main() -> Result<()> {
     })));
     let mut session = chat::Session::default();
     session.engine = profile;
+    session.select_auto_research();
+    a.set_internet_level(3);
     let mut state = State {
+        b4: Default::default(),
         root: root.clone(),
         memory_at_open: String::new(),
         folder,
@@ -6188,6 +6704,7 @@ fn main() -> Result<()> {
         engine_health: engine_health.clone(),
         engine_epoch: 0,
         engine_probe: 0,
+        site: None,
         engine_folder_pick: None,
         worker: None,
         connection: Default::default(),
@@ -6197,6 +6714,8 @@ fn main() -> Result<()> {
         activities: Default::default(),
         sources: vec![],
         pending_sources: vec![],
+        articles: vec![],
+        pending_articles: vec![],
         telemetry: vec![],
         reasoning: vec![],
         checkpoints: vec![],
@@ -6215,6 +6734,7 @@ fn main() -> Result<()> {
         review: None,
         xray: None,
         xray_ticket: 0,
+        memory_budget: Default::default(),
         knowledge_panel: None,
         knowledge_job: None,
         knowledge_ticket: 0,
@@ -6231,6 +6751,10 @@ fn main() -> Result<()> {
         testing,
         step: 0,
     };
+    #[cfg(feature = "qa")]
+    if chat_preview_requested {
+        return chat_preview_qa::run(&a, state);
+    }
     set_project_display(&a, &state.folder);
     state.list(&a)?;
     if let Err(e) = context::init_skills(&root) {
@@ -6319,6 +6843,7 @@ fn main() -> Result<()> {
         }
     });
     vision::connect_drop(&a,tx.clone());
+    connect_b4_tools(&a, &tx);
     let t = tx.clone();
     a.on_action(move |s| {
         let _ = t.send(Event::Action(s.into()));
@@ -6427,7 +6952,11 @@ fn main() -> Result<()> {
                         2 => {
                             snapshot(&a, "small.png")?;
  state.action(&a,"agent-mode")?;state.action(&a,"plan")?;assert!(state.session.plan);
- state.action(&a,"loop")?;assert!(!state.session.plan&&a.get_looping());
+ state.action(&a,"project-mode")?;assert!(a.get_project_mode()&&!state.session.plan&&!a.get_looping());
+ state.action(&a,"loop")?;assert!(!a.get_project_mode()&&!state.session.plan&&a.get_looping());
+ state.action(&a,"project-mode")?;assert!(a.get_project_mode()&&!state.session.plan&&!a.get_looping());
+ state.action(&a,"plan")?;assert!(!a.get_project_mode()&&state.session.plan&&!a.get_looping());
+ state.action(&a,"loop")?;assert!(!a.get_project_mode()&&!state.session.plan&&a.get_looping());
  state.action(&a,"auto")?;state.action(&a,"internet")?;a.set_verifier("cargo test".into());
  a.set_skill("habilidade-com-nome-longo".into());snapshot(&a,"loop-small.png")?;
  state.action(&a,"chat-mode")?;
@@ -6524,6 +7053,9 @@ fn main() -> Result<()> {
             }
         },
     );
+    if !testing {
+        initial_window_size::fit_initial_work_area(&a);
+    }
     a.run()?;
     windows::untray();
     if let Some(tray) = tray {
@@ -6584,4 +7116,170 @@ fn transcript_roundtrip() {
     assert!(valid_time(&windows::local_time()));
     assert!(!valid_time("24:20"));
     assert!(Transcript::decode(serde_json::json!(["incompleto"])).is_err());
+}
+
+
+#[cfg(test)]
+mod public_article_ui_projection {
+    use super::*;
+
+    fn source(url: &str, from_cache: bool) -> history::WebSource {
+        history::WebSource {
+            url: url.into(),
+            title: "Título salvo sem prova própria".into(),
+            domain: "example.org".into(),
+            from_cache,
+            authority: "fixture".into(),
+            fetched_at: None,
+        }
+    }
+
+    #[test]
+    fn typed_article_resolves_exact_turn_source_without_image_or_legacy_reconstruction() {
+        let url = "https://example.org/notas/horario";
+        let receipt = research::ArticleCitation {
+            url: url.into(),
+            title: "Biblioteca amplia horário no sábado".into(),
+        };
+        let before = source("https://example.org/fonte-lida-nao-citada", false);
+        let cited = source(url, false);
+        let receipts = [receipt];
+        let rows = public_article_rows(1, &[before.clone(), cited.clone()], &receipts);
+        assert_eq!(rows.row_count(), 1);
+        let card = rows.row_data(0).unwrap();
+        assert_eq!(card.source_index, 1);
+        assert_eq!(card.domain.as_str(), "example.org · Fonte citada");
+        assert_eq!(card.title.as_str(), "Biblioteca amplia horário no sábado");
+        assert!(card.summary.is_empty());
+        assert!(!card.has_image);
+        assert_eq!(public_article_rows(0, std::slice::from_ref(&cited), &receipts).row_count(), 0);
+        assert_eq!(public_article_rows(3, &[before], &receipts).row_count(), 0);
+        assert_eq!(public_article_rows(1, &[source(url, true)], &receipts).row_count(), 0);
+        assert_eq!(public_article_rows(1, &[cited.clone(), cited.clone()], &receipts).row_count(), 0);
+        assert_eq!(public_article_rows(1, &[cited], &[]).row_count(), 0);
+    }
+    #[cfg(feature = "qa")]
+    #[test]
+    #[ignore = "exclusive Slint software fixture; isolated runtime required"]
+    fn text_only_article_paints_and_dispatches_exact_link_only_after_click() -> Result<()> {
+        use slint::{LogicalPosition, LogicalSize, platform::{PointerEventButton, WindowEvent}};
+        let approved = Path::new(&std::env::var_os("GUME_QA_CARDS_DIR").ok_or("GUME_QA_CARDS_DIR")?).canonicalize()?;
+        if std::env::current_dir()?.canonicalize()? != approved {
+            return Err("Use somente o runtime descartável da candidata.".into());
+        }
+        chat_preview_qa::install_platform()?;
+        let a = App::new()?;
+        let size = LogicalSize::new(1120.0, 740.0);
+        a.window().set_size(size);
+        a.window().dispatch_event(WindowEvent::Resized { size });
+        a.set_busy(false);
+        a.set_page(0);
+        a.set_conversation_view(0);
+        let article = "https://example.org/notas/horario";
+        let disclaimer = "Demonstração sintética, sem abrir sites.";
+        let sources = [source("https://example.org/nao-citada", false), source(article, false)];
+        let receipt = research::ArticleCitation {
+            url: article.into(),
+            title: "Biblioteca amplia horário no sábado".into(),
+        };
+        let question = turn(0, "Quais são os horários da biblioteca?", None, &[]);
+        let mut answer = turn(1, disclaimer, None, &sources);
+        answer.articles = public_article_rows(1, &sources, &[receipt]);
+        a.set_turns(ModelRc::new(VecModel::from(vec![question, answer])));
+        let (obs, got) = std::sync::mpsc::channel();
+        a.on_qa_preview_card(move |i, j, image, link| { let _ = obs.send((i, j, image, link)); });
+        let (pos, hits) = std::sync::mpsc::channel();
+        a.on_qa_preview_card_hit(move |i, j, x, y| { let _ = pos.send((i, j, x, y)); });
+        let (open, opened) = std::sync::mpsc::channel();
+        a.on_open_source(move |i, j| { let _ = open.send((i, j)); });
+        slint::platform::update_timers_and_animations();
+        let _ = a.window().take_snapshot()?;
+        a.set_qa_s18_center_revision(17);
+        slint::platform::update_timers_and_animations();
+        let picture = a.window().take_snapshot()?;
+        assert_eq!((picture.width(), picture.height()), (1120, 740));
+        assert!(!a.window().is_visible());
+        assert_eq!(got.try_iter().last(), Some((1, 0, false, true)));
+        let (_, _, x, y) = hits.try_iter().find(|row| (row.0, row.1) == (1, 0))
+            .ok_or("Card de texto não foi medido.")?;
+        let point = LogicalPosition::new(x, y);
+        assert!(opened.try_recv().is_err(), "Card opened a source without a click.");
+        a.window().dispatch_event(WindowEvent::PointerMoved { position: point });
+        a.window().dispatch_event(WindowEvent::PointerPressed { position: point, button: PointerEventButton::Left });
+        a.window().dispatch_event(WindowEvent::PointerReleased { position: point, button: PointerEventButton::Left });
+        assert_eq!(opened.try_recv()?, (1, 1));
+        assert!(opened.try_recv().is_err());
+        if std::env::current_dir()?.canonicalize()? == approved {
+            let file = approved.join("cards-textuais-offscreen-r4.png");
+            if file.exists() {
+                return Err("Recuso sobrescrever a captura anterior.".into());
+            }
+            image::save_buffer(&file, picture.as_bytes(), picture.width(), picture.height(), image::ColorType::Rgba8)?;
+        }
+        Ok(())
+    }
+}
+
+
+#[cfg(all(test, feature = "qa"))]
+#[path = "article_stop_qa.rs"]
+mod article_stop_qa;
+
+#[test]
+fn supervisor_checklist_is_a_plan_and_handles_empty_input() {
+    assert!(State::project_checklist(&[]).contains("ainda não"));
+    let text = State::project_checklist(&["Somar\n valores".into(), "é".repeat(350)]);
+    assert!(text.contains("1. Somar valores\n2. "));
+    assert!(text.contains("…"));
+    assert!(!text.contains("aprovado"));
+}
+
+#[cfg(all(test,feature="qa"))]
+#[test]
+#[ignore="separate Slint software platform"]
+fn b51_layout_matrix() -> Result<()> {
+    use slint::{LogicalSize, platform::WindowEvent};
+    chat_preview_qa::install_platform()?;
+    let a=App::new()?;
+    a.set_brand_icon(window_chrome::brand_icon()?);
+    a.set_working(false);
+    a.set_page(0);
+    a.set_conversation_view(0);
+    a.set_busy(false);
+    a.set_note("".into());
+    a.set_engine_kind(4);
+    a.set_found_models(ModelRc::new(VecModel::from((0..64).map(|i|SharedString::from(format!("modelo-{i}-{}", "x".repeat(100)))).collect::<Vec<_>>())));
+    a.show()?;
+    for (w,h) in [(760,560),(800,600),(940,630),(1024,768),(1280,800),(1600,900),(1920,1080)] {
+        let size=LogicalSize::new(w as f32,h as f32);
+        a.window().set_size(size);
+        a.window().dispatch_event(WindowEvent::Resized{size});
+        for mode in 0..5 {
+            a.set_page(if matches!(mode,2|3) {11} else {0});
+            a.set_draft(if mode==4 {"cria um site e hospede localmente".into()} else {"".into()});
+            slint::platform::update_timers_and_animations();
+            a.set_project_offer(mode==4);
+            if mode==4 {assert!(a.get_project_offer());}
+            a.set_selecting_model(mode==3);
+            a.set_task_present(mode==1);
+            a.set_supervised_task(mode==1);
+            a.set_task_resumable(mode==1);
+            slint::platform::update_timers_and_animations();
+            let frame=a.window().take_snapshot()?;
+            assert_eq!((frame.width(),frame.height()),(w,h));
+            let box_at=|n| a.invoke_qa_center_box(n).iter().collect::<Vec<f32>>();
+            let input=box_at(1);
+            assert!(input[0]>=0.0 && input[1]>=0.0 && input[0]+input[2]<=w as f32+1. && input[1]+input[3]<=h as f32+1.,"{w}x{h} {input:?}");
+            if mode==4 {
+                assert!(a.get_project_offer());
+                assert_eq!(a.get_draft(),"cria um site e hospede localmente");
+            }
+            if mode==0 {
+                let shortcuts=box_at(3);
+                assert!(shortcuts[1]+shortcuts[3]<=input[1]+1.);
+            }
+        }
+    }
+    a.hide()?;
+    Ok(())
 }
