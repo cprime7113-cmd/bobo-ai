@@ -1,82 +1,105 @@
+<p align="center">
+  <img src="docs/gume.svg" width="100%" alt="Gume — Assistente de programação com IA local">
+</p>
+
+<p align="center">
+  <strong>Windows x64</strong> &nbsp; · &nbsp; Rust + Slint &nbsp; · &nbsp; <a href="LICENSE">Licença MIT</a>
+</p>
+
+<p align="center">
+  <a href="#primeiros-passos">Primeiros passos</a> &nbsp; / &nbsp;
+  <a href="#motores-locais">Motores</a> &nbsp; / &nbsp;
+  <a href="#privacidade-e-permissões">Privacidade</a> &nbsp; / &nbsp;
+  <a href="docs/motores-locais.md">Diagnóstico</a> &nbsp; / &nbsp;
+  <a href="https://github.com/cprime7113-cmd/gume/tree/develop">Desenvolvimento</a>
+</p>
+
 # Gume
 
-<img src="src/icons/gume-logo.svg" alt="Monograma do Gume" width="96">
+Abra uma pasta, faça uma pergunta sobre o código e confira os arquivos que sustentam a resposta. O Gume conecta um modelo que roda no seu computador a ferramentas para explorar projetos, propor mudanças e pesquisar referências públicas.
 
-Gume é o novo nome do Bobo AI. A pasta de dados legada não foi renomeada, para preservar perfis e históricos existentes.
+> **Experimente primeiro em uma pasta de teste.** Peça ao agente que investigue uma decisão do programa antes de autorizar uma edição.
 
-Assistente desktop nativo de IA local para Windows, escrito em Rust e Slint. Converse com um modelo local, explore projetos e pesquise referências públicas com revisão de escopo e fontes verificáveis.
+## Do código à resposta
 
-Desenvolvido com assistência de Codex e DeepSeek.
+| Você quer | Experimente pedir |
+| :--- | :--- |
+| Entender um projeto | “Encontre o ponto de entrada e explique o caminho até a primeira tela. Cite os arquivos e diga o que ficou sem conferir.” |
+| Investigar uma falha | “Siga o clique em Salvar até a gravação no disco. Onde um erro pode passar despercebido? Só leia o projeto.” |
+| Revisar uma alteração | “Compare a mudança com os testes existentes. Qual cenário ainda falta cobrir?” |
+| Conferir uma referência | “Consulte a documentação oficial desta biblioteca e mostre a fonte da recomendação.” |
 
-**Primeiro uso no Windows** · [Compilar](#compilar-no-windows) · [Conectar](#conectar-um-motor-local) · [Resolver problemas](docs/motores-locais.md) · [Privacidade](#escopo-e-privacidade)
+O **Chat** serve para conversar e analisar imagens quando o motor oferece visão. No **Agente**, você seleciona a pasta e acompanha as ferramentas usadas. Para pesquisar na Web, confira o modo ativo e as fontes abertas.
 
-Quer conhecer o app sem baixar um modelo? Compile o projeto, abra `target/release/gume.exe` e escolha **Usar sem motor**. Você pode explorar a interface e configurar a geração depois.
+## Primeiros passos
 
-## Demonstração: da aprovação à fonte
+O repositório distribui código-fonte. Motor de inferência e pesos do modelo são instalados separadamente. Você pode conhecer a interface antes de escolher um modelo.
 
-![Interface da antiga S20: consulta aguardando aprovação, página aberta no painel e resposta com fonte](docs/demo/s20-demo-historica.gif)
+### Compilar no Windows
 
-*Gravação histórica da S20, anterior à identidade Gume. Cenário simulado na interface real, com dados de teste e sem chamadas de rede ou de modelo. Duração: 25 segundos.*
-
-## O que há na S20
-
-A pesquisa pública sob demanda abre páginas dentro do plano que você aprova. O Gume numera trechos das páginas lidas. O modelo aponta os trechos que sustentam a resposta, e o aplicativo monta a citação com o endereço verificado. Se necessário, faz uma única revisão local, sem novas consultas. Se faltar evidência, não apresenta a conclusão como confirmada.
-
-O Chat tem suporte a imagens quando o motor local anuncia essa capacidade. Para tarefas de programação, revise o escopo do modo Agente antes de autorizar ferramentas, comandos ou alterações.
-
-## Compilar no Windows
-
-Em Windows x64, instale o [Rust com rustup](https://rust-lang.org/tools/install/) e as [ferramentas de build da Microsoft](https://learn.microsoft.com/cpp/overview/acquire-msvc), com a carga de trabalho **Desenvolvimento para desktop com C++**, o compilador MSVC e um Windows SDK. Abra um novo PowerShell e use Rust estável recente com o alvo `x86_64-pc-windows-msvc`. `rustc -vV` mostra o host ativo. A primeira compilação baixa dependências.
-
-Com [Git para Windows](https://git-scm.com/downloads/win):
+1. Instale o [Git para Windows](https://git-scm.com/downloads/win) e as [ferramentas de compilação da Microsoft](https://learn.microsoft.com/cpp/overview/acquire-msvc). Selecione **Desenvolvimento para desktop com C++**, MSVC e Windows SDK.
+2. Instale o [Rust estável com rustup](https://rust-lang.org/tools/install/) para `x86_64-pc-windows-msvc`.
+3. Abra um novo PowerShell e execute os comandos abaixo. A primeira compilação baixa as dependências.
 
 ```powershell
 git clone https://github.com/cprime7113-cmd/gume.git
 Set-Location gume
 cargo build --release --locked
-cargo test --release --locked
+.\target\release\gume.exe
 ```
 
-Sem Git, baixe **Code > Download ZIP**, extraia e execute os comandos `cargo` na pasta que contém `Cargo.toml`. O executável fica em `target/release/gume.exe`. O build e a suíte padrão não precisam de Basalt, pesos ou GPU. Alguns testes opt-in exigem rede ou um motor local.
+Sem Git, use **Code → Download ZIP**, extraia os arquivos e execute os dois últimos comandos na pasta que contém `Cargo.toml`.
 
-## Conectar um motor local
+Na primeira abertura, escolha **Usar sem motor** para explorar a interface ou configure um servidor local para começar a conversar.
 
-O projeto não inclui Basalt nem pesos. Se você instalou o Basalt separadamente, siga o [guia oficial do motor](https://github.com/jesdga95/basalt#quick-start) e confirme os requisitos de hardware antes de baixar um modelo. O [pacote Qwen4 NVFP4 usado no exemplo do Basalt](https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt) tem cerca de 34,4 GB em disco e licença própria; esse tamanho não é um requisito de VRAM.
-
-1. Inicie o servidor em loopback, conforme o guia do motor. No exemplo oficial, a porta é `8080` e o alias é `qwen4`. Confira se `http://127.0.0.1:8080/health` responde.
-2. Abra `target/release/gume.exe` e selecione **Endpoint OpenAI local** na primeira abertura ou em **Motor local**. No exemplo, use `http://127.0.0.1:8080/v1` e o alias `qwen4`. Ajuste a porta e o alias se forem diferentes. Informe só a URL base que termina em `/v1`.
-3. Clique em **Testar conexão** e, se estiver tudo certo, em **Salvar motor**. Você também pode escolher **Usar sem motor** e configurar depois.
-
-**Basalt (Gerenciado)** é para instalações com o layout que o Gume reconhece, não para um servidor instalado separadamente. Sem um layout gerenciado reconhecido, o Gume usa `%LOCALAPPDATA%\BoboAI` quando esse diretório está disponível.
+## Motores locais
 
 ### Meu servidor já está rodando. O que preencho?
 
-| Perfil | Endereço inicial no Gume | Modelo |
-|---|---|---|
-| llama.cpp server | `http://127.0.0.1:8080/v1` | ID anunciado pelo servidor |
-| Ollama | `http://127.0.0.1:11434/v1` | ID local completo, incluindo a tag |
+Em **Motor local**, escolha o perfil do servidor, informe a URL base terminada em `/v1` e confira o identificador exato do modelo.
+
+| Perfil | Endereço de exemplo | Identificador |
+| :--- | :--- | :--- |
+| llama.cpp | `http://127.0.0.1:8080/v1` | ID anunciado pelo servidor |
+| Ollama | `http://127.0.0.1:11434/v1` | Nome local completo com a tag |
 | LM Studio | `http://127.0.0.1:1234/v1` | ID do modelo servido |
-| OpenAI local personalizado | `http://127.0.0.1:<porta>/v1` | ID retornado por `/v1/models` |
+| Endpoint OpenAI local | `http://127.0.0.1:<porta>/v1` | ID listado em `/v1/models` |
 
-As portas são sugestões do aplicativo. Se o servidor usa outra porta, ajuste o endereço. Para verificar a configuração, envie uma pergunta curta e confira a resposta. O teste de conexão verifica o catálogo do servidor. A geração, o uso de ferramentas e a visão têm requisitos próprios.
+Use a porta real do seu servidor. Teste a conexão, salve o motor e envie uma pergunta curta. A consulta ao catálogo confirma o ID. Geração, ferramentas e visão precisam ser verificadas separadamente.
 
-Se aparecer **ID não listado**, confira o identificador completo, inclusive letras maiúsculas e minúsculas. O [guia de diagnóstico](docs/motores-locais.md) explica como conferir o catálogo e testar o botão **Parar**.
+**Usa [Basalt](https://github.com/jesdga95/basalt)?** Para um servidor iniciado por você, escolha **Endpoint OpenAI local**. Reserve **Basalt (Gerenciado)** para uma instalação com a estrutura reconhecida pelo Gume.
 
-## Escopo e privacidade
+[Resolver problemas de conexão, modelo ou interrupção →](docs/motores-locais.md)
 
-- A pesquisa pública depende de Internet ligada e revisão dos termos e destinos do turno. Não coloque segredos ou dados pessoais numa consulta.
-- Conteúdo externo é evidência, nunca autorização para executar código ou editar arquivos. A síntese final usa o modelo local sem novas consultas públicas.
-- Permissões para arquivos, comandos, MCP e LSP são distintas. Revise o espaço de trabalho antes de concedê-las.
-- Citações permitem conferir o que foi usado, mas não garantem que toda conclusão esteja correta.
+## Privacidade e permissões
 
-## Verificação e próximos passos
+- **Pasta do projeto** · Confira o diretório selecionado e revise as alterações antes de autorizá-las. Use controle de versão e mantenha uma cópia dos arquivos importantes.
+- **Internet** · A pesquisa pública envia consultas para serviços externos. Evite incluir segredos, dados pessoais e trechos privados. Confira o modo de pesquisa antes de enviar o pedido.
+- **Comandos** · Desligar a Web do Gume não bloqueia a rede de um processo externo. Revise comandos, ferramentas MCP e servidores de linguagem separadamente.
+- **Dados locais** · O projeto se chamava Bobo AI. A pasta legada `%LOCALAPPDATA%\BoboAI` foi mantida para preservar perfis e históricos em instalações que a utilizam.
 
-A S20 de referência passou em compilação release Windows, Clippy, 290 testes automatizados, 8 verificações de interface oculta e 18 gestos nativos de janela. Também passou em três cenários reais com um Basalt isolado: design, versão de Python e versão de PostgreSQL. É uma amostra, não uma garantia universal.
+## Versões e testes
 
-Esta árvore deriva da S20: o Gume usa a mesma identidade visual na interface e nos recursos do Windows; as fixtures foram adaptadas para não depender da máquina de validação. Não é um instalador nem o executável verificado da S20. Como próximos passos, vale medir latência por etapa, mostrar mais evidências da leitura e testar outros cenários de pesquisa.
+| Versão | O que você encontra |
+| :--- | :--- |
+| [`main`](https://github.com/cprime7113-cmd/gume/tree/main) | Base pública do aplicativo, com chat, ferramentas de projeto e pesquisa com fontes. |
+| [`develop`](https://github.com/cprime7113-cmd/gume/tree/develop) | Candidata V11 com navegação entre funções, registro de leituras e revisão visual de lojas. [Notas e limitações](https://github.com/cprime7113-cmd/gume/blob/develop/docs/v11.md). |
 
-**Referência histórica de compilação:** a versão pública anterior foi compilada e testado em um Windows x64 com cache vazio e a toolchain MSVC já instalada. A [verificação em um Windows novo do GitHub Actions](https://github.com/cprime7113-cmd/gume/actions/runs/50697603716) é separada do teste local e não usa GPU nem modelo.
+Para executar os testes padrão, use `cargo test --release --locked --bin gume`. Testes marcados como ignorados podem exigir um ambiente específico. Uma suíte aprovada não mede por si só a qualidade das respostas do modelo.
 
-## Licença
+<details>
+<summary>Ver demonstração histórica da pesquisa com fontes</summary>
 
-O código do Gume está sob a [licença MIT](LICENSE). [Dependências e procedência](DEPENDENCIAS.md) são tratadas separadamente. Não estão incluídos motores, modelos, perfis, logs, históricos, credenciais nem binários.
+![Aprovação da consulta, abertura de uma página e resposta com fonte](docs/demo/s20-demo-historica.gif)
+
+Gravação de 25 segundos da S20, anterior à identidade Gume. A interface é real e o cenário usa dados simulados, sem rede ou inferência.
+
+</details>
+
+## Contribuições
+
+Ao relatar um problema, indique a versão do Windows, a branch, o motor e os passos para reproduzir com dados fictícios. Remova credenciais, conversas e caminhos pessoais antes de anexar registros.
+
+[Histórico](CHANGELOG.md) · [Dependências e procedência](DEPENDENCIAS.md) · [Licença MIT](LICENSE)
+
+Desenvolvido com assistência de Codex e DeepSeek.
