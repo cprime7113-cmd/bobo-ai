@@ -10,7 +10,7 @@ fn main() {
         .set("CompanyName", "Gume")
         .set("FileVersion", env!("CARGO_PKG_VERSION"))
         .set("ProductVersion", env!("CARGO_PKG_VERSION"))
-        .set("LegalCopyright", "Copyright © Bobo AI")
+        .set("LegalCopyright", "Copyright © 2026 cprime7113-cmd")
         .compile()
         .unwrap();
 }

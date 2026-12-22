@@ -60,7 +60,6 @@ impl State {
                 const LIMIT: u64 = 256 * 1024;
                 let mut text = String::new();
                 let guide = self.root.join("painel/Guia-Gume.md");
-                let guide = if guide.try_exists()? { guide } else { self.root.join("painel/Guia-Bobo-AI.md") };
                 windows::regular(&guide)?
                     .take(LIMIT + 1)
                     .read_to_string(&mut text)?;

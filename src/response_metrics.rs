@@ -4,7 +4,7 @@ use std::time::Duration;
 pub(crate) struct ToolMode { pub inspector: bool, pub verifier: bool }
 pub(crate) fn mode() -> ToolMode {
     static MODE: std::sync::OnceLock<ToolMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("BOBO_RESPONSE_TOOLS").as_deref() {
+    *MODE.get_or_init(|| match std::env::var("GUME_RESPONSE_TOOLS").as_deref() {
         Ok("off") => ToolMode { inspector: false, verifier: false },
         Ok("inspector") => ToolMode { inspector: true, verifier: false },
         Ok("verifier") => ToolMode { inspector: false, verifier: true },

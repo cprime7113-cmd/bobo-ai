@@ -363,7 +363,7 @@ pub(crate) fn run(a: &App, mut state: State) -> Result<()> {
             .root
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("Bobo-Polish-QA-"))
+            .is_some_and(|n| n.starts_with("Gume-Polish-QA-"))
             && std::env::current_dir()?.canonicalize()? == captures
             && fs::metadata(state.root.join("polish-fixture.empty"))?.len() == 0
             && !engine::config(&state.root).exists(),

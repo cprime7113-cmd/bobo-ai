@@ -6417,13 +6417,13 @@ fn vision_ui_probe(a:&App,mut state:State,args:&[String])->Result<()>{
     use std::time::Instant;
     let cwd=std::env::current_dir()?;
     let physical=args.iter().any(|x|x=="--vision-native-drop");
-    let file=if physical{cwd.parent().ok_or("Fixture de origem inexistente.")?.join("Bobo-visao-imagem-de-teste").join("formas.png")}else{cwd.join("formas.png")};
+    let file=if physical{cwd.parent().ok_or("Fixture de origem inexistente.")?.join("Gume-visao-imagem-de-teste").join("formas.png")}else{cwd.join("formas.png")};
     // Open through a normal DOS path, as returned by the native file picker.
     let port:u16=args.iter().find_map(|x| x.strip_prefix("--vision-port=")).ok_or("Porta QA necessária.")?.parse()?;
     if port<1024||port==8090 {return Err("A prova não pode usar a porta da instalação.".into());}
     let profile=engine::EngineProfile::vision_fixture(port);
     let health=profile.health()?;
-    if health["model"]!="bobo-vision-qa" || health["images"]!=true {return Err("Não é a instância visual descartável.".into());}
+    if health["model"]!="gume-vision-qa" || health["images"]!=true {return Err("Não é a instância visual descartável.".into());}
     state.session.engine=profile;state.engine_ready=true; a.set_page(0); a.set_agent(false);State::apply_engine_health(a,&health);
     state.attach_selected(a,&file)?; state.action(a,"attach-image")?;
     if a.get_image_attached()||state.image.is_some(){return Err("Remover manteve o anexo.".into());}
@@ -6522,13 +6522,13 @@ fn main() -> Result<()> {
             && args.iter().any(|x| x == "--sprint17"));
     let root = if sprint15_testing || polish_testing || sprint16_testing || sprint17_testing {
         let (prefix, sentinel) = if sprint17_testing {
-            ("Bobo-S17-QA-", "s17-fixture.empty")
+            ("Gume-S17-QA-", "s17-fixture.empty")
         } else if polish_testing {
-            ("Bobo-Polish-QA-", "polish-fixture.empty")
+            ("Gume-Polish-QA-", "polish-fixture.empty")
         } else if sprint16_testing {
-            ("Bobo-S16-QA-", "s16-fixture.empty")
+            ("Gume-S16-QA-", "s16-fixture.empty")
         } else {
-            ("Bobo-S15-QA-", "s15-fixture.empty")
+            ("Gume-S15-QA-", "s15-fixture.empty")
         };
         let fixture = exe
             .parent()
@@ -6572,7 +6572,7 @@ fn main() -> Result<()> {
         let isolated = canonical
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("Bobo-S13-QA-"))
+            .is_some_and(|s| s.starts_with("Gume-S13-QA-"))
             && windows::regular(&root.join("bin/basalt.exe"))?
                 .metadata()?
                 .len()
@@ -6590,7 +6590,7 @@ fn main() -> Result<()> {
         let isolated = canonical
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("Bobo-S12-QA-"))
+            .is_some_and(|s| s.starts_with("Gume-S12-QA-"))
             && windows::regular(&root.join("bin/basalt.exe"))?
                 .metadata()?
                 .len()
@@ -6606,7 +6606,7 @@ fn main() -> Result<()> {
         let isolated = canonical
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("Bobo-S11-QA-"))
+            .is_some_and(|s| s.starts_with("Gume-S11-QA-"))
             && windows::regular(&root.join("bin/basalt.exe"))?
                 .metadata()?
                 .len()
@@ -6622,7 +6622,7 @@ fn main() -> Result<()> {
         let isolated = canonical
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("Bobo-S10-QA-"))
+            .is_some_and(|s| s.starts_with("Gume-S10-QA-"))
             && windows::regular(&root.join("bin/basalt.exe"))?
                 .metadata()?
                 .len()
@@ -6637,7 +6637,7 @@ fn main() -> Result<()> {
         let isolated = root
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("Bobo-S9-QA-"))
+            .is_some_and(|s| s.starts_with("Gume-S9-QA-"))
             && fs::metadata(root.join("bin/basalt.exe"))?.len() == 0
             && std::env::current_dir()?.canonicalize()? == root.join("captures").canonicalize()?;
         if !isolated {

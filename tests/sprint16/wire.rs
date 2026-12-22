@@ -40,7 +40,7 @@ impl Fixture {
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-')
         );
         let root = std::env::temp_dir().canonicalize()?.join(format!(
-            "Bobo-S16-fixture-{}-{}-{}-{label}",
+            "Gume-S16-fixture-{}-{}-{}-{label}",
             std::process::id(),
             crate::stamp(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
@@ -67,7 +67,7 @@ impl Drop for Fixture {
             && self
                 .root
                 .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("Bobo-S16-fixture-"))
+                .is_some_and(|n| n.to_string_lossy().starts_with("Gume-S16-fixture-"))
         {
             let _ = fs::remove_dir_all(&self.root);
         }

@@ -475,7 +475,7 @@ pub(super) fn run(a: &App, mut state: State) -> Result<()> {
     app_activity::connect(a, &tx);
     let actions=tx.clone();
     a.on_action(move |action| { let _=actions.send(Event::Action(action.into())); });
-    fs::write(state.root.join("painel/Guia-Bobo-AI.md"),
+    fs::write(state.root.join("painel/Guia-Gume.md"),
         "Guia sintético; não usa motor local.\n".repeat(80))?;
     let cfg = engine::config(&state.root);
     require(!cfg.exists(), "A fixture não pode ter motor configurado.")?;

@@ -139,7 +139,7 @@ fn approvals(
 }
 
 fn live_motor() -> Result<(String, String)> {
-    let endpoint = std::env::var("BOBO_S16_LIVE_ENDPOINT")?;
+    let endpoint = std::env::var("GUME_S16_LIVE_ENDPOINT")?;
     let port = endpoint
         .strip_prefix("http://127.0.0.1:")
         .and_then(|s| s.strip_suffix("/v1"))
@@ -149,19 +149,19 @@ fn live_motor() -> Result<(String, String)> {
         return Err("live QA requires an independent high port; never 8090".into());
     }
     let stage = PathBuf::from(
-        std::env::var_os("BOBO_S16_LIVE_STAGE").ok_or("no independently staged Basalt")?,
+        std::env::var_os("GUME_S16_LIVE_STAGE").ok_or("no independently staged Basalt")?,
     )
     .canonicalize()?;
     let root = std::env::temp_dir().canonicalize()?;
     if stage.parent() != Some(root.as_path())
         || !stage
             .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with("Bobo-S16-Basalt-"))
+            .is_some_and(|n| n.to_string_lossy().starts_with("Gume-S16-Basalt-"))
         || !fs::metadata(stage.join("s16-basalt.empty")).is_ok_and(|m| m.is_file() && m.len() == 0)
     {
         return Err("invalid disposable local Basalt stage/sentinel".into());
     }
-    let model = std::env::var("BOBO_S16_LIVE_MODEL")?;
+    let model = std::env::var("GUME_S16_LIVE_MODEL")?;
     let (_, events) = wire::chat_for(&stage, &endpoint, &model)?;
     drop(events);
     Ok((endpoint, model))

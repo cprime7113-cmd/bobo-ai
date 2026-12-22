@@ -314,7 +314,7 @@ fn local_budget_offscreen() -> Result<()> {
     let work = std::env::current_dir()?;
     assert!(work.ends_with("test-profile"));
     let base =
-        PathBuf::from(std::env::var_os("BOBO_MEMORY_QA_ROOT").ok_or("Provide local QA root")?);
+        PathBuf::from(std::env::var_os("GUME_MEMORY_QA_ROOT").ok_or("Provide local QA root")?);
     let before = std::fs::read(super::super::config(&base))?;
     let config = serde_json::from_slice(before.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&before))?;
     let model = Model::read(&config)?;
@@ -449,11 +449,11 @@ fn local_budget_offscreen() -> Result<()> {
 #[ignore = "child role of the isolated B4 Job fixture; never run by itself"]
 fn b4_budget_job_fixture() -> Result<()> {
     use std::os::windows::process::CommandExt;
-    let tag = std::env::var_os("BOBO_B4_JOB_FIXTURE").ok_or("fixture path absent")?;
+    let tag = std::env::var_os("GUME_B4_JOB_FIXTURE").ok_or("fixture path absent")?;
     let dir = PathBuf::from(tag);
     assert!(dir.starts_with(std::env::temp_dir()));
     assert!(dir.join("b4-owned-job").is_file());
-    if std::env::var_os("BOBO_B4_JOB_GRANDCHILD").is_some() {
+    if std::env::var_os("GUME_B4_JOB_GRANDCHILD").is_some() {
         std::fs::write(dir.join("grandchild.pid"), std::process::id().to_string())?;
         thread::sleep(Duration::from_secs(10));
         return Ok(());
@@ -461,7 +461,7 @@ fn b4_budget_job_fixture() -> Result<()> {
     std::fs::write(dir.join("child.pid"), std::process::id().to_string())?;
     let mut grandchild = Command::new(std::env::current_exe()?)
         .args(["--ignored", "--exact", "engine::memory_budget::tests::b4_budget_job_fixture"])
-        .env("BOBO_B4_JOB_GRANDCHILD", "1")
+        .env("GUME_B4_JOB_GRANDCHILD", "1")
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .creation_flags(0x0800_0000)
         .spawn()?;
@@ -487,8 +487,8 @@ fn b4_budget_cancel_and_deadline_kill_only_own_job() -> Result<()> {
         let worker_stop = stop.clone();
         let mut command = Command::new(std::env::current_exe()?);
         command.args(["--ignored", "--exact", "engine::memory_budget::tests::b4_budget_job_fixture"])
-            .env("BOBO_B4_JOB_FIXTURE", &dir)
-            .env_remove("BOBO_B4_JOB_GRANDCHILD")
+            .env("GUME_B4_JOB_FIXTURE", &dir)
+            .env_remove("GUME_B4_JOB_GRANDCHILD")
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
             .creation_flags(0x0800_0000);
         let wall = Instant::now();

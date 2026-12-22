@@ -610,9 +610,9 @@ pub(crate) fn run(a: &App, mut state: State) -> Result<()> {
         "O preview requer fixture descartável sem perfil, worker ou histórico.",
     )?;
     let media = [
-        asset(&assets, "Bobo-preview-cinema.png")?,
-        asset(&assets, "Bobo-preview-tartaruga.png")?,
-        asset(&assets, "Bobo-preview-cachoeira.png")?,
+        asset(&assets, "Gume-preview-cinema.png")?,
+        asset(&assets, "Gume-preview-tartaruga.png")?,
+        asset(&assets, "Gume-preview-cachoeira.png")?,
     ];
     let asset_count = media.iter().filter(|i| i.is_some()).count();
     verify_article_bridge(&media)?;

@@ -93,13 +93,13 @@ pub(crate) fn open_public_url(url: &str) -> crate::Result<()> {
 
 // The legacy message window and mutex keep older launchers single-instance.
 fn name() -> Vec<u16> {
-    wide("BoboAI.Rust.Window.1")
+    wide(&format!("{}.Rust.Window.1", crate::engine::LEGACY_PROFILE))
 }
 pub fn unique() -> bool {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     static INSTANCE: OnceLock<OwnedHandle> = OnceLock::new();
     unsafe {
-        let m = CreateMutexW(null_mut(), 0, wide("Local\\BoboAI.Rust.1").as_ptr());
+        let m = CreateMutexW(null_mut(), 0, wide(&format!("Local\\{}.Rust.1", crate::engine::LEGACY_PROFILE)).as_ptr());
         if m.is_null() {
             return false;
         }

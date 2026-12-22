@@ -314,9 +314,9 @@ fn public_chat_retry_fixture(
 #[test]
 #[ignore = "manual read-only internet QA with fixed public descriptors; no local model/GPU"]
 fn live_public_probe_no_model_or_private_input() -> Result<()> {
-    let dir = std::env::var_os("BOBO_PUBLIC_QA_DIR")
+    let dir = std::env::var_os("GUME_PUBLIC_QA_DIR")
         .map(std::path::PathBuf::from)
-        .ok_or("BOBO_PUBLIC_QA_DIR ausente")?;
+        .ok_or("GUME_PUBLIC_QA_DIR ausente")?;
     if !dir.is_dir() {
         return Err("Diretório de evidência QA necessário.".into());
     }
@@ -612,9 +612,9 @@ fn visual_card_is_only_a_lead_even_when_the_search_snippet_is_sparse() -> Result
 #[ignore = "manual read-only web QA: three public prompts on the existing local Basalt, no real Chat history"]
 fn live_public_chat_on_existing_basalt() -> Result<()> {
     let install = std::path::Path::new(&std::env::var_os("GUME_QA_BASALT_ROOT").ok_or("GUME_QA_BASALT_ROOT")?).canonicalize()?;
-    let dir = std::env::var_os("BOBO_PUBLIC_QA_DIR")
+    let dir = std::env::var_os("GUME_PUBLIC_QA_DIR")
         .map(std::path::PathBuf::from)
-        .ok_or("BOBO_PUBLIC_QA_DIR ausente")?
+        .ok_or("GUME_PUBLIC_QA_DIR ausente")?
         .canonicalize()?;
     if dir == install || !dir.starts_with(&install) {
         return Err("Fixture de QA deve ser uma subpasta isolada em D:\\Basalt.".into());

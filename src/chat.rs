@@ -5033,9 +5033,9 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "requires local Basalt and BOBO_TEST_ROOT"]
+    #[ignore = "requires local Basalt and GUME_TEST_ROOT"]
     fn agent_project_probe() {
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         let mut c = Chat {
             session: Default::default(),
             connection: Default::default(),
@@ -5119,7 +5119,7 @@ mod tests {
             folder: dir.clone(),
             cancel: Default::default(),
         };
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         let count = |h: &[String], p: &str| {
             c.run(h, p, false, &root, ("Econômico", "none"), true)
                 .unwrap()
