@@ -2,6 +2,14 @@
 
 ## Alterações ainda sem versão
 
+### Candidata V11 em desenvolvimento
+
+- Mapa com cobertura, navegação entre funções e registro dos trechos lidos na auditoria local.
+- Acompanhamento de tarefas, prévia local e revisão visual de lojas em motores compatíveis.
+- Módulo de inspeção incluído em `inspect/`. Consulte as [notas da V11](docs/v11.md) antes de testar.
+
+### Base anterior
+
 - O Chat entrega o primeiro trecho visível assim que o recebe, inclusive quando chega junto dos cabeçalhos HTTP.
 - Parar também fecha uma conexão que acabou de chegar depois do cancelamento.
 - Em motores compatíveis, o estado de conexão diferencia o ID selecionado de outros modelos anunciados.
