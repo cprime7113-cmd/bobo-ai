@@ -297,6 +297,35 @@ fn local_volume(path: &Path) -> bool {
     )
 }
 
+// Existing portable profiles and the cross-version Windows lock share this namespace.
+pub(crate) const LEGACY_PROFILE: &str = "BoboAI";
+
+fn portable_profile(data: &Path) -> Result<PathBuf> {
+    let current = crate::chat::safe(data, "Gume")?;
+    if current.try_exists()? {
+        return Ok(current);
+    }
+    let legacy = crate::chat::safe(data, LEGACY_PROFILE)?;
+    if legacy.try_exists()? { Ok(legacy) } else { Ok(current) }
+}
+
+#[test]
+fn portable_profile_preserves_existing_data() {
+    let base = std::env::temp_dir().join(format!("gume-profile-test-{}", crate::stamp()));
+    fs::create_dir(&base).unwrap();
+    let root = base.canonicalize().unwrap();
+    let current = root.join("Gume");
+    let legacy = root.join(LEGACY_PROFILE);
+    assert_eq!(portable_profile(&root).unwrap(), current);
+    fs::create_dir(&legacy).unwrap();
+    assert_eq!(portable_profile(&root).unwrap(), legacy);
+    fs::create_dir(&current).unwrap();
+    assert_eq!(portable_profile(&root).unwrap(), current);
+    fs::remove_dir(&legacy).unwrap();
+    fs::remove_dir(&current).unwrap();
+    fs::remove_dir(&root).unwrap();
+}
+
 pub(crate) fn app_root(exe: &Path) -> Result<PathBuf> {
     if let Ok(root) = installation(exe) {
         return Ok(root);
@@ -308,7 +337,7 @@ pub(crate) fn app_root(exe: &Path) -> Result<PathBuf> {
     if !local_volume(&data) {
         return Err("Os dados portateis do Gume precisam ficar em volume local.".into());
     }
-    let root = crate::chat::safe(&data, "BoboAI")?;
+    let root = portable_profile(&data)?;
     match fs::create_dir(&root) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -487,14 +516,14 @@ impl EngineProfile {
     pub(crate) fn vision_fixture(port: u16) -> Self {
         Self {
             port,
-            model: "bobo-vision-qa".into(),
+            model: "gume-vision-qa".into(),
             endpoint: format!("http://127.0.0.1:{port}/v1"),
             ..Default::default()
         }
     }
     pub(crate) fn health(&self) -> Result<Value> {
         #[cfg(feature = "qa")]
-        if self.is_basalt() && self.port != 8090 && self.model == "bobo-vision-qa" {
+        if self.is_basalt() && self.port != 8090 && self.model == "gume-vision-qa" {
             let resp = api(4)
                 .get(&format!("http://127.0.0.1:{}/health", self.port))
                 .call()?;
@@ -850,9 +879,7 @@ impl Server {
         if c.try_wait()?.is_none() {
             #[cfg(test)]
             let helper = {
-                let panel = self.root.join("painel");
-                let current = panel.join("gume.exe");
-                if current.is_file() { current } else { panel.join("bobo-ai.exe") }
+                self.root.join("painel/gume.exe")
             };
             #[cfg(not(test))]
             let helper = std::env::current_exe()?;
@@ -1108,7 +1135,7 @@ mod tests {
     }
     #[test]
     fn engine_preferences_preserve_the_legacy_profile() {
-        let root = std::env::temp_dir().join(format!("bobo-engine-fixture-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-engine-fixture-{}", crate::stamp()));
         fs::create_dir(&root).unwrap();
         struct Temp(PathBuf);
         impl Drop for Temp {
@@ -1269,7 +1296,7 @@ mod tests {
     }
     #[test]
     fn config_candidate_cleanup_and_conflict() {
-        let dir = std::env::temp_dir().join(format!("bobo-candidate-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-candidate-{}", crate::stamp()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("config.json");
         fs::write(&path, b"original").unwrap();
@@ -1294,9 +1321,9 @@ mod tests {
         assert!(response(Ok(ureq::Response::new(204, "No Content", "").unwrap())).is_ok());
     }
     #[test]
-    #[ignore = "Read-only config check using BOBO_TEST_ROOT"]
+    #[ignore = "Read-only config check using GUME_TEST_ROOT"]
     fn live_check_config() {
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         let server = Server {
             root,
             job: None,
@@ -1319,7 +1346,7 @@ mod tests {
     #[test]
     #[ignore = "Requires an idle local installation, starts one lazy server"]
     fn shared_server_lifecycle() {
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         assert!(health().is_none());
         let mut owner = Server {
             root: root.clone(),
@@ -1340,7 +1367,7 @@ mod tests {
     }
     #[test]
     fn refused_atomic_commit() {
-        let dir = std::env::temp_dir().join(format!("bobo-check-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-check-{}", crate::stamp()));
         fs::create_dir(&dir).unwrap();
         let p = dir.join("test");
         fs::write(&p, b"prior").unwrap();
@@ -1351,16 +1378,16 @@ mod tests {
     }
     #[test]
     fn portable_layout() {
-        let base = std::env::temp_dir().join(format!("bobo-layout-{}", crate::stamp()));
+        let base = std::env::temp_dir().join(format!("gume-layout-{}", crate::stamp()));
         for d in ["painel", "bin", "unbound-basalt-1.4"] {
             fs::create_dir_all(base.join(d)).unwrap()
         }
-        let exe = base.join("painel/bobo-ai.exe");
+        let exe = base.join("painel/gume.exe");
         assert!(installation(&exe).is_err());
         fs::write(base.join("bin/basalt.exe"), []).unwrap();
         fs::write(config(&base), "{}").unwrap();
         assert_eq!(installation(&exe).unwrap(), base);
-        assert_eq!(installation(&base.join("bobo-ai.exe")).unwrap(), base);
+        assert_eq!(installation(&base.join("gume.exe")).unwrap(), base);
         drop(pin_managed_installation(&base).unwrap());
         let alias = base.join("fixture-alias.exe");
         fs::hard_link(base.join("bin/basalt.exe"), &alias).unwrap();
@@ -1376,7 +1403,7 @@ mod tests {
     }
     #[test]
     fn history_roundtrip() {
-        let file = std::env::temp_dir().join(format!("bobo-{}.json", crate::stamp()));
+        let file = std::env::temp_dir().join(format!("gume-{}.json", crate::stamp()));
         for values in [
             vec!["Olá", "Tudo bem"],
             vec!["Olá", "Tudo bem", "2 + 3", "5"],

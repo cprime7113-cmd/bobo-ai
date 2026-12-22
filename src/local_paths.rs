@@ -731,7 +731,7 @@ mod tests {
         fn new() -> Result<Self> {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let root = std::env::temp_dir().canonicalize()?.join(format!(
-                "Bobo-S17-A2-{}-{}-{}",
+                "Gume-S17-A2-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
@@ -752,7 +752,7 @@ mod tests {
                 && actual.parent() == Some(temp.as_path())
                 && actual
                     .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("Bobo-S17-A2-"))
+                    .is_some_and(|s| s.to_string_lossy().starts_with("Gume-S17-A2-"))
             {
                 let _ = fs::remove_dir_all(actual);
             }

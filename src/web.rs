@@ -2843,7 +2843,7 @@ mod tests {
     fn live_versioned_docs_cache() -> Result<()> {
         const URL: &str = "https://doc.rust-lang.org/1.85.0/std/option/enum.Option.html";
         let (mut c, rx) = sample();
-        let dir = std::env::temp_dir().join(format!("bobo-doc-cache-{}", crate::stamp()));
+        let dir = std::env::temp_dir().join(format!("gume-doc-cache-{}", crate::stamp()));
         std::fs::create_dir(&dir)?;
         c.session.web = Turn::new(dir.clone());
         c.session.internet(true);

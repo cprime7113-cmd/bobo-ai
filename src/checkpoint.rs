@@ -1180,7 +1180,7 @@ mod tests {
     impl Sandbox {
         fn new() -> Result<Self> {
             let root = std::env::temp_dir().join(format!(
-                "bobo-checkpoint-fixture-{}-{}-{}",
+                "gume-checkpoint-fixture-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SERIAL.fetch_add(1, Ordering::Relaxed)
@@ -1225,7 +1225,7 @@ mod tests {
                 && root
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|s| s.starts_with("bobo-checkpoint-fixture-"))
+                    .is_some_and(|s| s.starts_with("gume-checkpoint-fixture-"))
                 && root
                     .symlink_metadata()
                     .is_ok_and(|data| data.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)

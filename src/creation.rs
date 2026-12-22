@@ -585,8 +585,8 @@ impl Stage {
         let temp = self
             .project
             .path
-            .join(format!(".bobo-scaffold-{}", &self.key[..24]));
-        Ok((target, temp))
+            .join(format!(".gume-scaffold-{}", &self.key[..24]));
+        Ok((target, staging_path(temp)?))
     }
 
     fn recover(&mut self) -> Result<Option<String>> {
@@ -843,12 +843,49 @@ fn maybe_directory(path: &Path) -> Result<Option<Anchor>> {
     }
 }
 
+// Resume an interrupted write only at its original path. Existing identity
+// checks still apply. Never pick one of two competing staging files.
+fn staging_path(current: PathBuf) -> Result<PathBuf> {
+    let Some(name) = current.file_name().and_then(|v| v.to_str()).and_then(|n| n.strip_prefix(".gume-")) else {
+        return Err("Nome temporário inesperado.".into());
+    };
+    let legacy = current.with_file_name(format!(".{}-{name}", crate::engine::LEGACY_PROFILE.trim_end_matches("AI").to_ascii_lowercase()));
+    let present = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    if present(&legacy)? {
+        if present(&current)? {
+            return Err("Duas operações temporárias encontradas. Revise antes de continuar.".into());
+        }
+        return Ok(legacy);
+    }
+    Ok(current)
+}
+
+#[test]
+fn old_and_new_staging_names_cannot_overlap() {
+    let dir = std::env::temp_dir().join(format!("gume-stage-{}", crate::stamp()));
+    fs::create_dir(&dir).unwrap();
+    let current = dir.join(".gume-scaffold-review");
+    let legacy = dir.join(format!(".{}-scaffold-review", crate::engine::LEGACY_PROFILE.trim_end_matches("AI").to_ascii_lowercase()));
+    assert_eq!(staging_path(current.clone()).unwrap(), current);
+    fs::create_dir(&legacy).unwrap();
+    assert_eq!(staging_path(current.clone()).unwrap(), legacy);
+    fs::create_dir(&current).unwrap();
+    assert!(staging_path(current.clone()).is_err());
+    fs::remove_dir(current).unwrap();
+    fs::remove_dir(legacy).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
 fn publication_temp(path: &Path, key: &str, rel: &str) -> Result<PathBuf> {
     let leaf = hash(format!("{key}\0{rel}").as_bytes());
-    Ok(path
+    staging_path(path
         .parent()
         .ok_or("Temporário sem pasta pai.")?
-        .join(format!(".bobo-publicacao-{}.tmp", &leaf[..24])))
+        .join(format!(".gume-publicacao-{}.tmp", &leaf[..24])))
 }
 
 pub(crate) fn recover_workspace(ctx: &Context<'_>) -> Result<Option<String>> {
@@ -1559,7 +1596,7 @@ mod tests {
         fn new() -> Result<Self> {
             static ID: AtomicU64 = AtomicU64::new(0);
             let root = std::env::temp_dir().join(format!(
-                "bobo-create-{}-{}-{}",
+                "gume-create-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 ID.fetch_add(1, Ordering::Relaxed)
@@ -1599,7 +1636,7 @@ mod tests {
             ) && actual.parent() == Some(temp.as_path())
                 && actual
                     .file_name()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("bobo-create-"))
+                    .is_some_and(|s| s.to_string_lossy().starts_with("gume-create-"))
             {
                 let _ = fs::remove_dir_all(actual);
             }

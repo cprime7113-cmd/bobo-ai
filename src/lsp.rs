@@ -1757,7 +1757,7 @@ mod tests {
 
     #[test]
     fn selects_known_npm_entries_without_running_wrappers() -> Result<()> {
-        let fixture = env::temp_dir().join(format!("bobo-lsp-npm-{}", crate::stamp()));
+        let fixture = env::temp_dir().join(format!("gume-lsp-npm-{}", crate::stamp()));
         let install = fixture.join("npm");
         let project = fixture.join("project");
         fs::create_dir_all(&project)?;
@@ -1852,7 +1852,7 @@ mod tests {
             }
         }
 
-        let root = env::temp_dir().join(format!("bobo-lsp-job-{}", crate::stamp()));
+        let root = env::temp_dir().join(format!("gume-lsp-job-{}", crate::stamp()));
         fs::create_dir(&root)?;
         let root = Fixture(root);
         let canonical = project_root(&root.0)?;
@@ -1959,7 +1959,7 @@ while ($message = Read-Lsp) {
     fn lsp_transport_interoperability() -> Result<()> {
         let (client_read, mut server_write) = pipe();
         let (mut server_read, client_write) = pipe();
-        let workspace = env::temp_dir().join(format!("bobo-lsp-{}", crate::stamp()));
+        let workspace = env::temp_dir().join(format!("gume-lsp-{}", crate::stamp()));
         fs::create_dir(&workspace)?;
         let root = project_root(&workspace)?;
         let file = root.join("modulo.rs");

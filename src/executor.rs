@@ -311,7 +311,7 @@ impl Manager {
         let cancelled = Arc::clone(&turn_cancel);
         let timeout = spec.timeout;
         let worker = match thread::Builder::new()
-            .name("bobo-job".into())
+            .name("gume-job".into())
             .spawn(move || {
                 let _guards = (folder, shell_guard, JobCloseOnUnwind(&had));
                 drive(child, &had, &cancelled, started, timeout);
@@ -454,7 +454,7 @@ fn reader(
     is_stderr: bool,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
-        .name("bobo-job-pipe".into())
+        .name("gume-job-pipe".into())
         .spawn(move || {
             let mut pipe = pipe;
             let mut buffer = [0u8; 8192];
@@ -1241,7 +1241,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!(
-                "bobo-executor-{}-{}-{}",
+                "gume-executor-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

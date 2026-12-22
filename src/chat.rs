@@ -3173,7 +3173,7 @@ impl Chat {
                         {
                             let _ = writeln!(
                                 log,
-                                "[bobo] {} HTTP 500 unrecognized special token in prompt; agent={agent} step={steps} tools={} messages={} tokens={base:?} candidates={fields:?}",
+                                "[gume] {} HTTP 500 unrecognized special token in prompt; agent={agent} step={steps} tools={} messages={} tokens={base:?} candidates={fields:?}",
                                 crate::windows::local_time(),
                                 data["tools"].as_array().map_or(0, Vec::len),
                                 msgs.len()
@@ -3453,7 +3453,7 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
-        let root = std::env::temp_dir().join(format!("bobo-compatible-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-compatible-{}", crate::stamp()));
         fs::create_dir(&root)?;
         let (tx, _events) = mpsc::channel();
         let mut c = Chat {
@@ -3676,7 +3676,7 @@ mod tests {
     }
     #[test]
     fn investigation_blocks_mutations_recursion_lsp_start_and_private_paths() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-investigate-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-investigate-guard-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join(".env"), "fixture-only-private-placeholder")?;
         let (tx, rx) = mpsc::channel();
@@ -3778,7 +3778,7 @@ mod tests {
 
     #[test]
     fn investigation_has_eight_rounds_and_cancels_before_next_dispatch() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-investigate-rounds-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-investigate-rounds-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join("fixture.rs"), "pub fn contexto_fixture() {}\n")?;
         let (tx, _rx) = mpsc::channel();
@@ -3933,7 +3933,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local e fixture; o Agente pai pode chamar somente investigate"]
     fn live_investigate_agent() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-investigate-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-investigate-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(folder.join("src"))?;
         fs::create_dir_all(home(&root))?;
@@ -4002,7 +4002,7 @@ mod tests {
 
     #[test]
     fn xray_tools_are_for_agent_and_plan_only() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-map-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-map-guard-{}", crate::stamp()));
         fs::create_dir(&root)?;
         fs::write(root.join("lib.rs"), "pub fn ajustar_fixture() {}\n")?;
         let (tx, rx) = mpsc::channel();
@@ -4071,7 +4071,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local; fixture permite somente repo_map e a edição local pré-definida"]
     fn live_repo_map_agent() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-map-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-map-{}", crate::stamp()));
         let folder = root.join("projeto");
         let file = folder.join("src").join("lib.rs");
         fs::create_dir_all(file.parent().unwrap())?;
@@ -4164,7 +4164,7 @@ mod tests {
     }
     #[test]
     fn knowledge_direct_calls_obey_mode_gate() {
-        let root = std::env::temp_dir().join(format!("bobo-knowledge-guard-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-knowledge-guard-{}", crate::stamp()));
         fs::create_dir(&root).unwrap();
         let (tx, rx) = mpsc::channel();
         let mut c = Chat {
@@ -4217,7 +4217,7 @@ mod tests {
 
     #[test]
     fn knowledge_save_cannot_use_fake_stdout_or_auto_approval() {
-        let root = std::env::temp_dir().join(format!("bobo-knowledge-approval-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-knowledge-approval-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(&folder).unwrap();
         let (tx, rx) = mpsc::channel();
@@ -4295,7 +4295,7 @@ mod tests {
     #[test]
     #[ignore = "requer Basalt local; executa apenas o verificador e uma edição esperada em fixture"]
     fn live_knowledge_loop() -> Result<()> {
-        let root = std::env::temp_dir().join(format!("bobo-live-knowledge-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-live-knowledge-{}", crate::stamp()));
         let folder = root.join("projeto");
         fs::create_dir_all(&folder)?;
         fs::create_dir_all(home(&root))?;
@@ -4391,7 +4391,7 @@ mod tests {
     #[test]
     #[ignore = "Basalt local e verificador fixo em projeto temporário"]
     fn live_loop() {
-        let root = std::env::temp_dir().join(format!("bobo-loop-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-loop-{}", crate::stamp()));
         let folder = root.join("proj");
         fs::create_dir_all(&folder).unwrap();
         fs::create_dir_all(home(&root)).unwrap();
@@ -4475,7 +4475,7 @@ mod tests {
     }
     #[test]
     fn devices_and_alias() {
-        let d = std::env::temp_dir().join(format!("bobo-dev-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-dev-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         for n in [
             "nul",
@@ -4536,7 +4536,7 @@ mod tests {
         assert!(!c.session.plan)
     }
     #[test]
-    fn project_deps_reads_bobo_in_plan_offline() {
+    fn project_deps_reads_gume_in_plan_offline() {
         let (tx, rx) = mpsc::channel();
         let mut c = Chat {
             session: Default::default(),
@@ -4627,7 +4627,7 @@ mod tests {
     }
     #[test]
     fn chat_prompt_skips_project_context_and_distinguishes_evidence() {
-        let root = std::env::temp_dir().join(format!("bobo-chat-levels-{}", crate::stamp()));
+        let root = std::env::temp_dir().join(format!("gume-chat-levels-{}", crate::stamp()));
         let c = Chat {
             tx: mpsc::channel().0,
             session: Default::default(),
@@ -4796,7 +4796,7 @@ mod tests {
     }
     #[test]
     fn list_pages_and_fail_closed() {
-        let d = std::env::temp_dir().join(format!("bobo-dir-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-dir-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         for i in (0..153).rev() {
             fs::write(d.join(format!("{i:03}")), []).unwrap()
@@ -4897,9 +4897,9 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "requires local Basalt and BOBO_TEST_ROOT"]
+    #[ignore = "requires local Basalt and GUME_TEST_ROOT"]
     fn agent_project_probe() {
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         let mut c = Chat {
             session: Default::default(),
             connection: Default::default(),
@@ -4983,7 +4983,7 @@ mod tests {
             folder: dir.clone(),
             cancel: Default::default(),
         };
-        let root = PathBuf::from(std::env::var_os("BOBO_TEST_ROOT").unwrap());
+        let root = PathBuf::from(std::env::var_os("GUME_TEST_ROOT").unwrap());
         let count = |h: &[String], p: &str| {
             c.run(h, p, false, &root, ("Econômico", "none"), true)
                 .unwrap()
@@ -5220,7 +5220,7 @@ mod tests {
     }
     #[test]
     fn approved_operations() {
-        let d = std::env::temp_dir().join(format!("bobo-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         let (tx, rx) = mpsc::channel();
         let c = Chat {
@@ -5262,7 +5262,7 @@ mod tests {
     }
     #[test]
     fn refuse() {
-        let d = std::env::temp_dir().join(format!("bobo-refuse-{}", crate::stamp()));
+        let d = std::env::temp_dir().join(format!("gume-refuse-{}", crate::stamp()));
         fs::create_dir(&d).unwrap();
         let (tx, rx) = mpsc::channel();
         let c = Chat {

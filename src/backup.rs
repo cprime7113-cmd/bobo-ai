@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
-const MARK: &str = ".bobo-backup.json";
+const MARK: &str = ".gume-backup.json";
 pub fn destination(root: &Path) -> Result<PathBuf> {
     let p = root.join("perfil.json");
     if p.try_exists()? {
@@ -125,7 +125,7 @@ fn owned(dir: &Path, p: &Path, src: &Path) -> bool {
     };
     f.metadata().is_ok_and(|m| m.len() < 65536)
         && serde_json::from_reader::<_, serde_json::Value>(f.take(65536))
-            .is_ok_and(|v| v == serde_json::json!({"bobo":1,"source":src,"snapshot":name}))
+            .is_ok_and(|v| v == serde_json::json!({"gume":1,"source":src,"snapshot":name}))
 }
 fn retain(dir: &Path, prefix: &str, src: &Path, current: &Path) -> Result<()> {
     let mut old = vec![];
@@ -212,7 +212,7 @@ pub fn snapshot(src: &Path, dir: &Path, stop: &AtomicBool) -> Result<String> {
         check(stop)?;
         let mut marker = fs::File::create_new(safe(&dst, MARK)?)?;
         marker.write_all(&serde_json::to_vec(
-            &serde_json::json!({"bobo":1,"source":src,"snapshot":name}),
+            &serde_json::json!({"gume":1,"source":src,"snapshot":name}),
         )?)?;
         marker.sync_all()?;
         Ok(stats)
@@ -239,7 +239,7 @@ mod tests {
     use super::*;
     #[test]
     fn backup_rules() {
-        let tmp = std::env::temp_dir().join(format!("bobo-bak-{}", crate::stamp()));
+        let tmp = std::env::temp_dir().join(format!("gume-bak-{}", crate::stamp()));
         let src = tmp.join("proj");
         let dst = tmp.join("dest");
         fs::create_dir_all(src.join("target")).unwrap();
@@ -272,7 +272,7 @@ mod tests {
             if i > 0 {
                 fs::write(
                     d.join(MARK),
-                    serde_json::json!({"bobo":1,"source":src,"snapshot":name}).to_string(),
+                    serde_json::json!({"gume":1,"source":src,"snapshot":name}).to_string(),
                 )
                 .unwrap()
             }
@@ -288,7 +288,7 @@ mod tests {
         let inner = fake.join("proj");
         fs::write(
             fake.join(MARK),
-            serde_json::json!({"bobo":1,"source":inner,"snapshot":"proj_20240101-000000"})
+            serde_json::json!({"gume":1,"source":inner,"snapshot":"proj_20240101-000000"})
                 .to_string(),
         )
         .unwrap();

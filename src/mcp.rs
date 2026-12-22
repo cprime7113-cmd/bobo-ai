@@ -665,13 +665,13 @@ where
     let pipe = Arc::new(Pipe::new(tx, process, lease));
     let reader_pipe = Arc::downgrade(&pipe);
     thread::Builder::new()
-        .name("bobo-mcp-reader".into())
+        .name("gume-mcp-reader".into())
         .spawn(move || {
             let mut reader = BufReader::new(reader);
             while let Ok(value) = read_frame(&mut reader) {
                 #[cfg(feature = "qa")]
                 if value["method"] == "notifications/progress"
-                    && value["params"]["progressToken"] == "bobo-qa-hold"
+                    && value["params"]["progressToken"] == "gume-qa-hold"
                     && let Some(pid) = value["params"]["progress"].as_u64()
                     && let Ok(pid) = u32::try_from(pid)
                     && let Some(pipe) = reader_pipe.upgrade()
@@ -691,7 +691,7 @@ where
         })?;
     let writer_pipe = Arc::downgrade(&pipe);
     thread::Builder::new()
-        .name("bobo-mcp-writer".into())
+        .name("gume-mcp-writer".into())
         .spawn(move || write_frames(outgoing, writer, &writer_pipe))?;
     Ok(Client { pipe, rx, next: 1 })
 }
@@ -1383,7 +1383,7 @@ mod fixture {
         pub(super) fn new() -> Result<Self> {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let root = env::temp_dir().join(format!(
-                "bobo-mcp-{}-{}-{}",
+                "gume-mcp-{}-{}-{}",
                 std::process::id(),
                 crate::stamp(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
@@ -1433,7 +1433,7 @@ mod fixture {
             "initialize" => json!({
                 "protocolVersion":PROTOCOL,
                 "capabilities":{"tools":{}},
-                "serverInfo":{"name":"bobo-benign-fixture","version":"1"}
+                "serverInfo":{"name":"gume-benign-fixture","version":"1"}
             }),
             "notifications/initialized" => return None,
             "tools/list" => {
@@ -1481,7 +1481,7 @@ pub(crate) fn qa_fixture() -> Result<()> {
         let mode = (method == "tools/call" && message["params"]["name"] == "echo")
             .then(|| message["params"]["arguments"]["text"].as_str())
             .flatten();
-        if mode == Some("bobo-qa-hold") {
+        if mode == Some("gume-qa-hold") {
             let mut descendant = Command::new(env::current_exe()?)
                 .args(["--qa-mcp-fixture", "--qa-mcp-idle"])
                 .stdin(Stdio::null())
@@ -1490,7 +1490,7 @@ pub(crate) fn qa_fixture() -> Result<()> {
                 .spawn()?;
             let progress = json!({
                 "jsonrpc":"2.0", "method":"notifications/progress",
-                "params":{"progressToken":"bobo-qa-hold","progress":descendant.id()}
+                "params":{"progressToken":"gume-qa-hold","progress":descendant.id()}
             });
             output.write_all(&encode_frame(&progress)?)?;
             output.flush()?;
@@ -1500,7 +1500,7 @@ pub(crate) fn qa_fixture() -> Result<()> {
             let _ = descendant.wait();
             return Ok(());
         }
-        let answer = if mode == Some("bobo-qa-bulk") {
+        let answer = if mode == Some("gume-qa-bulk") {
             let large = format!("QA-BULK-BEGIN {} QA-BULK-END", "\u{00e1}".repeat(15_000));
             Some(
                 json!({"jsonrpc":"2.0","id":message["id"],"result":{"content":[{"type":"text","text":large}],"isError":false}}),
@@ -1635,7 +1635,7 @@ fn qa_refuse_stale_launch(
     paths.configure(&paths.program, true, true, &["--qa-mcp-fixture"])?;
     {
         let mut file = OpenOptions::new().append(true).open(&paths.program)?;
-        file.write_all(b"BOBO-MCP-QA-STAGED-BYTES")?;
+        file.write_all(b"GUME-MCP-QA-STAGED-BYTES")?;
         file.sync_all()?;
     }
     stale()?;
@@ -1648,7 +1648,7 @@ fn qa_refuse_stale_launch(
 #[cfg(feature = "qa")]
 fn qa_call_drift(paths: &fixture::Paths, candidate: &ServerSpec) -> Result<()> {
     let (manager, epoch, _active, process) = qa_start(paths, candidate)?;
-    let payload = json!({"text":"bobo-qa-config-review"});
+    let payload = json!({"text":"gume-qa-config-review"});
     manager.review_call(&paths.project, "fixture", "echo", &payload, epoch)?;
     paths.configure(
         &paths.program,
@@ -1684,7 +1684,7 @@ fn qa_in_flight(paths: &fixture::Paths, candidate: &ServerSpec) -> Result<()> {
                 &paths.project,
                 "fixture",
                 "echo",
-                &json!({"text":"bobo-qa-hold"}),
+                &json!({"text":"gume-qa-hold"}),
                 epoch,
                 &cancel,
             )
@@ -1750,7 +1750,7 @@ pub(crate) fn qa_roundtrip(exe: &Path) -> Result<()> {
         &paths.project,
         "fixture",
         "echo",
-        &json!({"text":"bobo-qa-bulk"}),
+        &json!({"text":"gume-qa-bulk"}),
         epoch,
         &cancel,
     )?;

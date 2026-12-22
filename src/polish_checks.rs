@@ -29,7 +29,7 @@ impl Fixture {
     fn new() -> Result<Self> {
         let temp = std::env::temp_dir().canonicalize()?;
         let root = temp.join(format!(
-            "bobo-polish-regression-{}-{}",
+            "gume-polish-regression-{}-{}",
             std::process::id(),
             crate::stamp()
         ));
@@ -55,7 +55,7 @@ impl Drop for Fixture {
                 .root
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("bobo-polish-regression-"))
+                .is_some_and(|name| name.starts_with("gume-polish-regression-"))
             && self
                 .root
                 .symlink_metadata()

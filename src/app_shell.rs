@@ -60,14 +60,6 @@ impl State {
                 const LIMIT: u64 = 256 * 1024;
                 let mut text = String::new();
                 let guide = self.root.join("painel/Guia-Gume.md");
-                // Fall back only when the new filename is absent, never on validation errors.
-                let guide = match std::fs::symlink_metadata(&guide) {
-                    Ok(_) => guide,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        self.root.join("painel/Guia-Bobo-AI.md")
-                    }
-                    Err(e) => return Err(e.into()),
-                };
                 windows::regular(&guide)?
                     .take(LIMIT + 1)
                     .read_to_string(&mut text)?;

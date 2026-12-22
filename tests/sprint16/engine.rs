@@ -547,10 +547,10 @@ fn s16_abrupt_exit_preserves_request_before_inference_and_reopens_as_interrupted
                 "--nocapture",
             ])
             .env(
-                "BOBO_S16_CRASH_FIXTURE",
+                "GUME_S16_CRASH_FIXTURE",
                 f.install.parent().expect("fixture parent"),
             )
-            .env("BOBO_S16_CRASH_PORT", port.to_string())
+            .env("GUME_S16_CRASH_PORT", port.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -633,18 +633,18 @@ fn s16_abrupt_exit_preserves_request_before_inference_and_reopens_as_interrupted
 #[test]
 #[ignore = "subprocess helper only: s16_abrupt_exit_preserves_request_before_inference_and_reopens_as_interrupted"]
 fn s16_process_crash_child() -> Result<()> {
-    let root = std::env::var_os("BOBO_S16_CRASH_FIXTURE").ok_or("missing fixture root")?;
+    let root = std::env::var_os("GUME_S16_CRASH_FIXTURE").ok_or("missing fixture root")?;
     let root = std::path::PathBuf::from(root).canonicalize()?;
     let temp = std::env::temp_dir().canonicalize()?;
     if root.parent() != Some(temp.as_path())
         || !root.file_name().is_some_and(|n| {
-            n.to_string_lossy().starts_with("Bobo-S16-fixture-")
+            n.to_string_lossy().starts_with("Gume-S16-fixture-")
                 && n.to_string_lossy().ends_with("-after-process-crash")
         })
     {
         return Err("expected a generated A6 fixture directly under the temp directory".into());
     }
-    let port = std::env::var("BOBO_S16_CRASH_PORT")?.parse::<u16>()?;
+    let port = std::env::var("GUME_S16_CRASH_PORT")?.parse::<u16>()?;
     assert!(port >= 1024 && port != 8090);
     let install = root.join("install");
     let saved = task_store::load_latest(&install, &checkpoint::conversation_key(THREAD))?

@@ -242,7 +242,7 @@ mod tests {
     }
     #[test]
     fn paging() {
-        let p = std::env::temp_dir().join(format!("bobo-read-{}", crate::stamp()));
+        let p = std::env::temp_dir().join(format!("gume-read-{}", crate::stamp()));
         std::fs::write(&p, format!("{}\nmeio\nfim", "á".repeat(15000))).unwrap();
         let cancel = AtomicBool::new(false);
         assert!(
@@ -295,7 +295,7 @@ mod tests {
                 Ok(n)
             }
         }
-        let path = std::env::temp_dir().join(format!("bobo-read-stop-{}", crate::stamp()));
+        let path = std::env::temp_dir().join(format!("gume-read-stop-{}", crate::stamp()));
         let fixture = format!("lida\n{}\nfim", "á".repeat(READ_BLOCK * 3));
         std::fs::write(&path, fixture).unwrap();
         // Cancel while reading the requested line and while skipping lines to find it.

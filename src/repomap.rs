@@ -1027,7 +1027,7 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let p = std::env::temp_dir().join(format!(
-                "bobo-map-{}-{}",
+                "gume-map-{}-{}",
                 std::process::id(),
                 crate::stamp()
             ));
@@ -1124,8 +1124,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "read-only smoke against the Bobo checkout"]
-    fn live_repo_map_bobo() {
+    #[ignore = "read-only smoke against the Gume checkout"]
+    fn live_repo_map_gume() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let cancel = AtomicBool::new(false);
         let cache = Cache::default();
@@ -1147,7 +1147,7 @@ mod tests {
                 .contains(&format!("[L{line}] export component App"))
         );
         eprintln!(
-            "Bobo: {} arquivos, {} simbolos, {} ms",
+            "Gume: {} arquivos, {} simbolos, {} ms",
             got.files, got.symbols, got.elapsed_ms
         );
     }

@@ -76,7 +76,7 @@ Use a porta real do seu servidor. Teste a conexão, salve o motor e envie uma pe
 - **Pasta do projeto** · Confira o diretório selecionado e revise as alterações antes de autorizá-las. Use controle de versão e mantenha uma cópia dos arquivos importantes.
 - **Internet** · A pesquisa pública envia consultas para serviços externos. Evite incluir segredos, dados pessoais e trechos privados. Confira o modo de pesquisa antes de enviar o pedido.
 - **Comandos** · Desligar a Web do Gume não bloqueia a rede de um processo externo. Revise comandos, ferramentas MCP e servidores de linguagem separadamente.
-- **Dados locais** · O projeto se chamava Bobo AI. A pasta legada `%LOCALAPPDATA%\BoboAI` foi mantida para preservar perfis e históricos em instalações que a utilizam.
+- **Dados locais** · Novos perfis portáteis ficam em `%LOCALAPPDATA%\Gume`. Perfis anteriores continuam na pasta original. Instalações gerenciadas usam a pasta da instalação.
 
 ## Versões e testes
 
@@ -87,16 +87,9 @@ Use a porta real do seu servidor. Teste a conexão, salve o motor e envie uma pe
 
 Para executar os testes padrão, use `cargo test --release --locked --bin gume`. Testes marcados como ignorados podem exigir um ambiente específico. Uma suíte aprovada não mede por si só a qualidade das respostas do modelo.
 
-<details>
-<summary>Ver demonstração histórica da pesquisa com fontes</summary>
-
-![Aprovação da consulta, abertura de uma página e resposta com fonte](docs/demo/s20-demo-historica.gif)
-
-Gravação de 25 segundos da S20, anterior à identidade Gume. A interface é real e o cenário usa dados simulados, sem rede ou inferência.
-
-</details>
-
 ## Contribuições
+
+[Guia para desenvolvedores e agentes](AGENTS.md) · Mapa do código, testes e integração de trabalhos em paralelo.
 
 Ao relatar um problema, indique a versão do Windows, a branch, o motor e os passos para reproduzir com dados fictícios. Remova credenciais, conversas e caminhos pessoais antes de anexar registros.
 

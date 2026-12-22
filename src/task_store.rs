@@ -510,7 +510,7 @@ mod tests {
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Result<Self> {
-            let root = std::env::temp_dir().join(format!("Bobo-S16-Store-{}", crate::stamp()));
+            let root = std::env::temp_dir().join(format!("Gume-S16-Store-{}", crate::stamp()));
             fs::create_dir(&root)?;
             fs::create_dir(root.join("historico"))?;
             fs::create_dir(root.join("workspace"))?;

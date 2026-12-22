@@ -787,8 +787,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "read-only smoke against the local Bobo checkout"]
-    fn live_project_deps_bobo() {
+    #[ignore = "read-only smoke against the local Gume checkout"]
+    fn live_project_deps_gume() {
         let summary = inspect(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let summary: Value = serde_json::from_str(&summary).unwrap();
         let rust = &summary["ecosystems"][0];
